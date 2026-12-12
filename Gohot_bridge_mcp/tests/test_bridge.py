@@ -145,6 +145,8 @@ async def test_error_envelope_is_passed_through(fake_godot: Any, bridge_factory:
     payload = error.to_dict()
     assert payload["ok"] is False
     assert payload["error"]["code"] == 1002
+    assert payload["error"]["category"] == "operation"  # D14: derived from code
+    assert payload["data"] is None  # envelope contract: failure carries null data
     assert "trace" not in payload["error"], "trace must not leak into the tool payload"
 
 

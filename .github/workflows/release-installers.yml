@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to upload the installers to (e.g. v2.0.0)"
+        description: "Release tag to upload the installers to (e.g. v2.1.0)"
         required: false
-        default: "v2.0.0"
+        default: "v2.1.0"
   push:
     tags:
       - "v*"
@@ -62,6 +62,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      #: Zero-hit guard for Godot 4.8 breaking APIs and forbidden dock idioms.
+      #: Static scan only; needs pytest but no Godot/Blender binary. Runs in the
+      #: plugin repo root (two levels below this workflow file).
+      - name: CI breaking-API guard (tests/test_ci_breaking_guard.py)
+        working-directory: Gohot_bridge_mcp
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pytest pytest-asyncio
+          python -m pytest -q tests/test_ci_breaking_guard.py
 
       - name: Install Linux build dependencies (Tk + X for the smoke tests)
         if: runner.os == 'Linux'
@@ -159,7 +169,7 @@ jobs:
           chmod +x "$BIN" || true
           echo "smoke binary: $BIN"
           EXPECTED="${{ steps.version.outputs.version }}"
-          if [ -z "$EXPECTED" ]; then EXPECTED="2.0.0"; fi
+          if [ -z "$EXPECTED" ]; then EXPECTED="2.1.0"; fi
 
           OUT="$(mktemp)"
           set +e
@@ -211,7 +221,7 @@ jobs:
         run: |
           TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
           if [ -z "$TAG" ] || [ "$TAG" = "refs/heads/main" ]; then
-            TAG="v2.0.0"
+            TAG="v2.1.0"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Resolved tag: $TAG"

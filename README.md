@@ -2,9 +2,9 @@
 
 **让 AI 真正坐在 Godot 编辑器里：读场景、改节点、写脚本、撤销、运行游戏、看日志、截图、模拟输入。**
 
-[![Protocol](https://img.shields.io/badge/protocol-2.0-blue)]() [![Godot](https://img.shields.io/badge/Godot-4.3%E2%80%934.7-478cbf)]() [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-1.x%20%7C%202.x-green)]() [![License](https://img.shields.io/badge/license-MIT-lightgrey)]()
+[![Protocol](https://img.shields.io/badge/protocol-2.0-blue)]() [![Version](https://img.shields.io/badge/version-2.1.0-green)]() [![Godot](https://img.shields.io/badge/Godot-4.3%E2%80%934.8-478cbf)]() [![Blender](https://img.shields.io/badge/Blender-3.x%20%7C%204.x%20%7C%205.x-orange)]() [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-1.x%20%7C%202.x-green)]() [![License](https://img.shields.io/badge/license-MIT-lightgrey)]()
 
-[中文](#中文) | [English](#english) · [工具参考](docs/tools.md) · [客户端配置](docs/clients.md) · [协议契约](PROTOCOL.md)
+[中文](#中文) | [English](#english) · [工具参考](docs/tools.md) · [客户端配置](docs/clients.md) · [协议契约](PROTOCOL.md) · [Connector 基座](docs/connectors.md) · [架构](docs/architecture.md)
 
 ---
 
@@ -43,9 +43,9 @@
 
 | 平台 | 文件 |
 |---|---|
-| Windows | `GodotBridgeMCP-Setup-2.0.0-windows.exe` |
-| macOS | `GodotBridgeMCP-Setup-2.0.0-macos.zip`（解压后双击 `.app`） |
-| Linux | `GodotBridgeMCP-Setup-2.0.0-linux`（`chmod +x` 后运行） |
+| Windows | `GodotBridgeMCP-Setup-2.1.0-windows.exe` |
+| macOS | `GodotBridgeMCP-Setup-2.1.0-macos.zip`（解压后双击 `.app`） |
+| Linux | `GodotBridgeMCP-Setup-2.1.0-linux`（`chmod +x` 后运行） |
 
 安装器会替你完成四件事，全程不需要终端：
 
@@ -87,8 +87,11 @@ pip install "mcp>=1.30" "websockets>=12"
 | 运行时 | 运行/停止、游戏日志、截图、键鼠与 action 输入、游戏内 eval、游戏内节点树 |
 | 文档 | 反射类的方法/属性/信号/枚举，按名搜索类 |
 | 兼容 | 7 个 v1 工具名原样保留 |
+| Blender（2.1.0 可选） | 场景读取/建对象/GLB 导出/材质/视口截图，经 `blender` 工具组（默认关）；`pipeline_import_asset` 打通 Blender→Godot 资产导入 |
 
-完整 74 个工具的参数与返回见 [docs/tools.md](docs/tools.md)。
+完整 74 个工具的参数与返回见 [docs/tools.md](docs/tools.md)。2.1.0 新增 `node_patch`、
+`blender_*` 与 `pipeline_import_asset`（受工具组门控，blender 组默认关闭），见
+[docs/tools.md](docs/tools.md) 的「2.1.0 新增工具」与 [docs/connectors.md](docs/connectors.md)。
 
 ### Dock 面板
 
@@ -144,7 +147,15 @@ pytest -q -m port_conflict    # 端口冲突场景（会重启 Godot）
 GODOT_BIN=/path/to/godot pytest -q tests/test_godot_editor.py
 ```
 
+2.1.0 契约测试：`tests/test_ci_breaking_guard.py`（4.8 breaking API 0 命中）、
+`test_toolsets.py` / `test_envelope_category.py` / `test_transport.py` /
+`test_node_patch.py` / `test_connector_manifest.py` / `test_blender_bridge.py` /
+`test_pipeline.py`；沙箱无 Godot/Blender 二进制时相关集成用例自动跳过。
+
 真机集成测试需要一个已启用插件的工程；`tests/fixtures/project` 提供最小样例。
+新环境变量：`GODOT_MCP_RUNTIME=1`（导出构建放行）、`GODOT_MCP_TOOLSETS`、
+`GODOT_MCP_BLENDER_PYTHON=1`（`blender_run_python` 双重 opt-in）、`--schema` / `--transport`。
+详见 [Gohot_bridge_mcp/README.md](Gohot_bridge_mcp/README.md)。
 
 ---
 
@@ -170,7 +181,7 @@ Copy the client config from the dock panel, or see [docs/clients.md](docs/client
 
 ### Requirements
 
-Godot 4.3 – 4.7 (4.7.2 tested), Python 3.10+, `mcp>=1.30`, `websockets>=12`.
+Godot 4.3 – 4.8 (4.8 full capability; 4.6+ EditorDock), Python 3.10+, `mcp>=1.30`, `websockets>=12`.
 
 ### Documentation
 

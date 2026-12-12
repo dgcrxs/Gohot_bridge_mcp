@@ -202,3 +202,25 @@ installer/
 ```
 
 约束：**只用标准库**（tkinter / urllib / subprocess / json / pathlib / zipfile / shutil），不引入任何第三方依赖；不修改 `Gohot_bridge_mcp/addons/**` 与 `Gohot_bridge_mcp/server/**` 的业务代码。
+
+---
+
+## 可选：Blender 桥（2.1.0+）
+
+安装器会把 Godot 插件与 Python 服务端装好；**Blender addon 是可选组件，默认不启用**，
+需要时按下面步骤手动安装（安装器不改动 Blender 配置，避免在用户机器上安装未请求的插件）：
+
+1. 复制 `Gohot_bridge_mcp/addons/blender_mcp/` 到 Blender 的脚本目录：
+   - Windows：`%APPDATA%\Blender Foundation\Blender\<版本>\scripts\addons\`
+   - macOS：`~/Library/Application Support/Blender/<版本>/scripts/addons/`
+   - Linux：`~/.config/blender/<版本>/scripts/addons/`
+2. 打开 Blender → 编辑 → 偏好设置 → 插件 → 安装/启用 **Blender MCP Bridge**。
+   **插件启用时才监听回环 TCP（默认 `127.0.0.1:9876`）**；禁用即停止监听。
+3. 在插件偏好里设置 token；并在 MCP 客户端环境变量里写入同一个 token：
+   `GODOT_MCP_BLENDER_TOKEN=<你的 token>`（可用 `GODOT_MCP_BLENDER_HOST` / `_PORT` 改地址端口）。
+4. 开启工具组：`--toolset core,edit,runtime,blender` 或 env `GODOT_MCP_TOOLSETS=core,edit,runtime,blender`。
+5. `blender_run_python` 默认关闭且危险，需再设 `GODOT_MCP_BLENDER_PYTHON=1` 并开启插件偏好里的
+   `enable_run_python`（双重 opt-in）。
+
+> 安全提示：两端只监听 `127.0.0.1`，首帧 token 鉴权。`blender` 工具组默认关闭，
+> 升级安装不会自动暴露 Blender 能力；请按需开启并妥善保管 token。

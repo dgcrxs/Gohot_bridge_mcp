@@ -3,12 +3,99 @@
 import logging
 from typing import Any, Dict, List
 
-from .. import PROTOCOL_VERSION, __version__, sdkcompat
+from .. import PROTOCOL_VERSION, __version__, sdkcompat, toolsets
 from ..bridge import get_bridge, rpc
+from ..connectors.registry import get_registry
 from ..errors import GodotError
 from ..registry import tool
 
 logger = logging.getLogger("godot_bridge.tools.system")
+
+# Connector availability reasons are categorical, not free text (B4/V2).
+_UNAVAILABLE_REASON = "addon not enabled or unauthorised (environment)"
+
+
+async def _capabilities_payload() -> Dict[str, Any]:
+    """Build the dual-end capabilities structure (PLAN §5.4).
+
+    Best effort: if the Godot bridge is unreachable the original RPC fields are
+    filled with safe defaults and the ``godot`` connector is marked unavailable
+    with an ``environment`` reason, so capability discovery never fails.
+    """
+    payload: Dict[str, Any] = {
+        "protocol_version": PROTOCOL_VERSION,
+        "product_version": __version__,
+        "protocol": PROTOCOL_VERSION,
+        "plugin_version": "",
+        "godot_version": "",
+        "methods": [],
+        "groups": [name for name in toolsets.GROUP_ORDER],
+        "tools": toolsets.visible_tools(),
+    }
+    try:
+        remote = await rpc("get_capabilities")
+    except GodotError as exc:
+        logger.debug("capabilities RPC unavailable: %s", exc.message)
+        remote = {}
+    except Exception as exc:  # noqa: BLE001 - capability discovery must not fail
+        logger.debug("capabilities RPC failed: %s", exc)
+        remote = {}
+    if isinstance(remote, dict):
+        # Preserve every original field verbatim (backward compatibility).
+        for key, value in remote.items():
+            if key not in {"groups", "tools"}:
+                payload[key] = value
+        if "groups" in remote and isinstance(remote["groups"], list):
+            payload["groups"] = list(remote["groups"])
+
+    # Toolset gating view (core/edit/runtime/blender) with visibility.
+    payload["toolsets"] = toolsets.describe()
+
+    # Connector availability: Godot reflects the RPC result above; Blender is
+    # reported from the connector registry (off by default / addon not enabled).
+    connectors: list = []
+    godot_available = bool(payload.get("methods")) or bool(payload.get("plugin_version"))
+    connectors.append(
+        {
+            "name": "godot",
+            "category": "engine",
+            "available": godot_available,
+            "version": str(payload.get("plugin_version") or __version__) if godot_available else None,
+            "reason": None if godot_available else _UNAVAILABLE_REASON,
+        }
+    )
+    try:
+        registry = get_registry()
+        blender_manifest = registry.manifest("blender")
+        blender_enabled = bool(registry.manifest("blender").default_enabled) if blender_manifest else False
+        try:
+            health = await registry.health_report(probe=False)
+            blender_entry = health.get("blender", {})
+        except Exception:  # noqa: BLE001
+            blender_entry = {}
+        blender_available = bool(blender_enabled and blender_entry.get("available", False))
+        connectors.append(
+            {
+                "name": "blender",
+                "category": "dcc",
+                "available": blender_available,
+                "version": (blender_manifest.version if blender_available and blender_manifest else None),
+                "reason": None if blender_available else _UNAVAILABLE_REASON,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - registry is best effort
+        logger.debug("connector registry unavailable: %s", exc)
+        connectors.append(
+            {
+                "name": "blender",
+                "category": "dcc",
+                "available": False,
+                "version": None,
+                "reason": _UNAVAILABLE_REASON,
+            }
+        )
+    payload["connectors"] = connectors
+    return payload
 
 
 def register(server: Any) -> None:
@@ -42,14 +129,33 @@ def _register_bridge_tools(server: Any) -> None:
 
     @tool(server, "godot_get_capabilities", read_only=True, idempotent=True)
     async def godot_get_capabilities() -> Dict[str, Any]:
-        """List the RPC methods supported by the connected Godot plugin.
+        """List RPC methods, toolsets and connector availability (both ends).
+
+        Keeps the original fields (``protocol`` / ``plugin_version`` /
+        ``godot_version`` / ``methods`` / ``groups`` / ``tools``) for backward
+        compatibility and adds ``toolsets`` / ``connectors`` / ``available`` /
+        ``reason`` as pure additions (§5.4).
 
         Args:
             None.
         Returns:
-            dict: `{"protocol": str, "plugin_version": str, "godot_version": str, "methods": [...], "groups": [...]}`.
+            dict: original capability fields plus toolset/connector reports.
         """
-        return await rpc("get_capabilities")
+        return await _capabilities_payload()
+
+    @tool(server, "get_capabilities", read_only=True, idempotent=True)
+    async def get_capabilities() -> Dict[str, Any]:
+        """Neutral alias of ``godot_get_capabilities`` (Q8/D24).
+
+        Returns the same structure; the ``godot_*`` name is kept for existing
+        clients while this alias suits vendor-neutral tool discovery.
+
+        Args:
+            None.
+        Returns:
+            dict: same structure as ``godot_get_capabilities``.
+        """
+        return await _capabilities_payload()
 
     @tool(server, "godot_get_config", read_only=True, idempotent=True)
     async def godot_get_config() -> Dict[str, Any]:

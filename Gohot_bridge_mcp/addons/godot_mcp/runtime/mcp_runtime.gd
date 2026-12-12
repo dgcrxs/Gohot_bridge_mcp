@@ -9,8 +9,18 @@ extends Node
 ## MAX_ATTEMPTS. The editor sends {"id":"r1","method":"logs","params":{}} and this
 ## node answers {"id":"r1","result":{...}} or {"id":"r1","error":{...}}.
 ##
-## The script is @tool so the autoload also loads in the editor without errors;
-## _ready() bails out immediately in the editor process.
+## The script is @tool so the autoload also loads in the editor without errors.
+##
+## Export safety matrix (D07/D08, RISK-2):
+##   * Engine.is_editor_hint() is true ONLY inside the editor process; it blocks
+##     the editor itself from ever starting the game bridge. It is false in the
+##     launched game, so it must NOT be used to disable the game autoload.
+##   * OS.has_feature("editor") describes the build flavour. A production export
+##     is refused by default; a dev/CI export or --headless run must explicitly
+##     opt in with environment GODOT_MCP_RUNTIME=1.
+##   * Whether "run from editor" reports has_feature("editor")=true needs a
+##     real-device check; _ready() keeps both paths safe by requiring the env
+##     opt-in whenever the editor feature is absent.
 
 const McpValue = preload("res://addons/godot_mcp/core/value_codec.gd")
 
@@ -26,6 +36,9 @@ const EVAL_FALLBACK := "\treturn null\n"
 const TAB := "\t"
 const CLOSE_SHUTDOWN := 1001
 const HEADLESS_HINT := "The game is running headless or rendering is disabled."
+## Env opt-in for exported builds (D08): only GODOT_MCP_RUNTIME=1 allows the
+## game bridge to listen outside an editor build.
+const ENV_RUNTIME := "GODOT_MCP_RUNTIME"
 
 var _peer: WebSocketPeer = null
 var _url := ""
@@ -41,8 +54,15 @@ var _log_seq := 0
 
 
 func _ready() -> void:
-	# The autoload also exists in the editor process; never connect from there.
+	# Guard 1: the autoload is also instantiated in the editor process itself.
+	# Block ONLY that editor process; in the launched game this is false.
 	if Engine.is_editor_hint():
+		set_process(false)
+		return
+	# Guard 2: exported builds are refused by default. The editor build flavour
+	# is allowed; any other build needs GODOT_MCP_RUNTIME=1 as explicit opt-in.
+	# Production exports simply do not set it, so they stay silent and idle.
+	if not _runtime_allowed():
 		set_process(false)
 		return
 	if not _load_handshake():
@@ -50,6 +70,14 @@ func _ready() -> void:
 		return
 	_connect()
 	set_process(true)
+
+
+## True when this build/process may start the game bridge (D07/D08).
+func _runtime_allowed() -> bool:
+	if OS.has_feature("editor"):
+		return true
+	var opt_in := OS.get_environment(ENV_RUNTIME).strip_edges()
+	return opt_in == "1" or opt_in.to_lower() == "true"
 
 
 func _process(_delta: float) -> void:

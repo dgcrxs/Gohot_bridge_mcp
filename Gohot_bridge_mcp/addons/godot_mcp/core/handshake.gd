@@ -15,6 +15,11 @@ const SETTING_PORT := "mcp_bridge/port"
 const SETTING_AUTO_START := "mcp_bridge/auto_start"
 
 const DEFAULT_PORT := 8765
+# Protocol version is intentionally decoupled from the product version (2.1.0).
+# PROTOCOL_VERSION="2.0" and SCHEMA_VERSION=1 MUST stay unchanged so existing
+# clients keep handshaking; new abilities (toolsets, error.category, capabilities)
+# are negotiated via the capabilities field, never by bumping these constants.
+# The .godot/mcp_bridge.json structure is unchanged (T10).
 const PROTOCOL_VERSION := "2.0"
 const SCHEMA_VERSION := 1
 

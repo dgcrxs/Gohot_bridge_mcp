@@ -69,3 +69,66 @@
 - 每个客户端独立连接、独立 `client_id`，日志里能区分。
 - 但 undo 历史是编辑器全局的：A 的撤销可能撤掉 B 刚做的操作。多人同时改同一场景时，
   建议约定「一人写、一人读」。
+
+---
+
+## 8. Blender → GLB → Godot 一键导入（2.1.0）
+
+> 我在 Blender 里做好了 `hero` 模型，导出 GLB 到 `res://assets/hero.glb`，
+> 刷新并导入到 Godot，告诉我每一步是否成功。
+
+开启 `blender` 工具组后，工具链：
+
+`pipeline_import_asset(target_path="res://assets/hero.glb", preset="glb")` 内部执行三段：
+
+1. `export` — Blender 导出 GLB（axis Y-up、scale、贴图模式写入返回值）；
+2. `godot_refresh` — `refresh_and_import(path, scan=true)` 扫描文件系统；
+3. `import` — `refresh_and_import(path, scan=false)` 确认导入。
+
+返回值形如：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "steps": [{"stage":"export","status":"ok","detail":{…}}, …],
+    "failed_stage": null,
+    "asset_path": "res://assets/hero.glb",
+    "imported": true,
+    "resource_path": "res://assets/hero.glb"
+  },
+  "error": null
+}
+```
+
+### 失败阶段排查
+
+| `failed_stage` | 含义 | 排查 |
+|---|---|---|
+| `export` | Blender 未导出 | addon 是否启用？token/端口是否正确？模型路径可写？错误 `category` 通常是 `environment` 或 `operation`。 |
+| `godot_refresh` | Godot 未扫描到文件 | 编辑器是否运行、插件是否启用？GLB 路径对 Godot 可见（同机同项目）？通常 `environment`。 |
+| `import` | Godot 导入失败 | 文件是否损坏 / 格式不受支持？看编辑器 Import 日志；可能 `operation`。 |
+
+- 任一步失败即停止后续步骤，并在 `data.failed_stage` 与顶层 `error` 中说明；
+  **没有跨应用原子回滚**（P1 补偿钩子仅为接口位）。
+- P0/P1 只在 Godot 侧刷新/导入资源，**不会把节点挂到场景树**；如需摆放模型，
+  导入成功后另用 `godot_add_node` + 设置 `mesh`/`resource` 属性。
+
+## 9. 批量节点单步撤销（node_patch）
+
+> 在 Props 下加 3 个 Coin 并设 visible=false，一次撤销全部还原。
+
+工具链：
+
+`node_patch(patches=[{op:add_node,...}, {op:set_property,...}, ...], action_name="batch")`
+
+一次 RPC 完成，Godot 侧一个 `create_action/commit_action`，**一次 `godot_undo` 全量还原**。
+（对比配方 2 中 50 次 `godot_add_node` = 50 个 undo action；批量场景优先用 `node_patch`。）
+
+## 10. headless Blender 离线导出
+
+> 没有界面时也要能从 Blender 导出 GLB 供 Godot 导入。
+
+`blender -b <file.blend> --python <addon 导出脚本>` 可离线导出；此环境无帧缓冲，
+`blender_viewport_screenshot` 会返回 unavailable（operation 错误，语义等同 1008）。
+`blender_run_python` 默认关闭，离线脚本请直接在 Blender 命令行执行，无需走该工具。

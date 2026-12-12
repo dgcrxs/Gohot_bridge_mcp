@@ -8,7 +8,11 @@ extends RefCounted
 ## script namespace of the host project.
 ##
 ## The error payload shape is fixed by PROTOCOL.md §2:
-##   {"code": int, "message": String, "hint": String, "context": Dictionary}
+##   {"code": int, "message": String, "hint": String, "context": Dictionary,
+##    "category": String}
+## ``category`` is one of four fixed values (environment / version / operation /
+## parse) and mirrors the Python side (server/errors.gd). The 17 code values are
+## unchanged; category is derived from code by _category_for().
 ## Tool-side helpers receive the wrapper {"__error": true, "error": {...}} so a
 ## business result (a Dictionary) can never be confused with a failure.
 
@@ -36,6 +40,41 @@ const ERR_UNSUPPORTED := 1014
 ## PROTOCOL.md §2: `trace` is optional and capped at 8 entries.
 const MAX_TRACE := 8
 
+## Four fixed error categories (D14 / PROTOCOL.md §5). No fifth category.
+const CATEGORY_ENVIRONMENT := "environment"
+const CATEGORY_VERSION := "version"
+const CATEGORY_OPERATION := "operation"
+const CATEGORY_PARSE := "parse"
+
+## code -> category lookup (mirrors server/errors.py CODE_CATEGORY).
+## Codes not listed fall back to CATEGORY_OPERATION.
+const CODE_CATEGORY := {
+	ERR_PARSE: CATEGORY_PARSE,
+	ERR_INVALID_REQUEST: CATEGORY_PARSE,
+	ERR_METHOD_NOT_FOUND: CATEGORY_PARSE,
+	ERR_INVALID_PARAMS: CATEGORY_PARSE,
+	ERR_INTERNAL: CATEGORY_OPERATION,
+	ERR_NO_SCENE: CATEGORY_OPERATION,
+	ERR_NODE_NOT_FOUND: CATEGORY_OPERATION,
+	ERR_PROPERTY_NOT_FOUND: CATEGORY_OPERATION,
+	ERR_TYPE_MISMATCH: CATEGORY_PARSE,
+	ERR_PATH_OUTSIDE: CATEGORY_PARSE,
+	ERR_RESOURCE_NOT_FOUND: CATEGORY_ENVIRONMENT,
+	ERR_SCRIPT_COMPILE: CATEGORY_PARSE,
+	ERR_RUNTIME_NOT_RUNNING: CATEGORY_ENVIRONMENT,
+	ERR_UNDO_FAILED: CATEGORY_OPERATION,
+	ERR_TIMEOUT: CATEGORY_ENVIRONMENT,
+	ERR_AUTH_FAILED: CATEGORY_ENVIRONMENT,
+	ERR_PERMISSION_DENIED: CATEGORY_ENVIRONMENT,
+	ERR_FILE_EXISTS: CATEGORY_OPERATION,
+	ERR_UNSUPPORTED: CATEGORY_VERSION,
+}
+
+
+## Returns the fixed category for a protocol code (defaults to operation).
+static func category_for(code: int) -> String:
+	return String(CODE_CATEGORY.get(code, CATEGORY_OPERATION))
+
 
 ## Builds the canonical error wrapper.
 ##
@@ -46,13 +85,14 @@ const MAX_TRACE := 8
 ##   context: Small dictionary of relevant request fields.
 ##
 ## Returns:
-##   {"__error": true, "error": {"code", "message", "hint", "context"}}
+##   {"__error": true, "error": {"code", "message", "hint", "context", "category"}}
 static func make(code: int, message: String, hint: String = "", context: Dictionary = {}) -> Dictionary:
 	var error: Dictionary = {
 		"code": code,
 		"message": message,
 		"hint": hint,
 		"context": context,
+		"category": category_for(code),
 	}
 	return {"__error": true, "error": error}
 

@@ -134,3 +134,40 @@
 
 - 只读工具：0 / 74
 - 写工具（会创建 undo action）：74
+
+---
+
+## 2.1.0 新增工具（toolset gating）
+
+> 以下工具受工具组门控；`blender` 组默认关闭，`blender_run_python` 需双重 opt-in。
+> 关闭的组其工具不注册、不可调用。契约细节见 PROTOCOL.md 附录。
+
+| 工具 | 组 | 说明 | 参数 |
+|---|---|---|---|
+| `node_patch` | edit | 一次 RPC 编排多 patch，Godot 侧单个 undo action | `patches`: object[]<br>`action_name?`: string = `MCP: node_patch` |
+| `get_capabilities` | core | 中立能力发现别名（与 `godot_get_capabilities` 并存，保留旧字段） | — |
+| `blender_get_scene` | blender | 读取 Blender 场景（只读，不 push undo） | — |
+| `blender_create_object` | blender | 创建对象（单次 `undo_push`） | `name`: string<br>`type?`: string = `MESH`<br>`location?`: number[] |
+| `blender_export_gltf` | blender | 导出 GLB（默认）/ glTF，返回 axis/scale/texture mode | `target_path`: string<br>`preset?`: `glb`\|`gltf`<br>`scale?`: number = 1.0 |
+| `blender_viewport_screenshot` | blender | 视口 base64 PNG（headless 不可用，P1） | `max_size?`: integer = 1280 |
+| `blender_assign_material` | blender | 单对象材质赋值（单 undo step，P1） | `object`: string<br>`material`: string<br>`color?`: number[]<br>`slot?`: integer = 0 |
+| `blender_set_materials` | blender | 批量材质赋值（单 work unit，P1） | `objects`: string[]<br>`material`: string<br>`color?`: number[] |
+| `blender_run_python` | blender | 在 Blender 主线程执行 Python（危险，双重 opt-in，stderr 审计） | `code`: string<br>`timeout?`: number = 10.0 |
+| `pipeline_import_asset` | blender | Blender 导出 → Godot refresh/import 分步闭环 | `target_path`: string<br>`preset?`: `glb`\|`gltf`<br>`scale?`: number = 1.0 |
+
+### 统一信封（2.1.0）
+
+所有工具（含上文 74 个既有工具）返回：
+
+```json
+{"ok": true, "data": {…}, "error": null, "<原顶层字段>": "…"}
+```
+
+失败时 `{"ok": false, "data": null, "error": {code, message, hint, context, category}}`；
+`category` ∈ `environment|version|operation|parse`。原顶层字段始终保留（向后兼容）。
+
+## 注解统计（含 2.1.0 新增）
+
+- 既有 74 个 Godot 工具的注解由 `scripts/gen_tools_doc.py` 生成，语义不变。
+- 新增：`node_patch`（write）、`get_capabilities`（read）、`blender_*`（blender 组，
+  其中 `get_scene`/`viewport_screenshot` 为 read）、`pipeline_import_asset`（blender 组，write）。

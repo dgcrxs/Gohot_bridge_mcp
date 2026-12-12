@@ -387,3 +387,29 @@ async def test_is_reachable_handles_closed_port() -> None:
     from tests.conftest import free_port
 
     assert await config_module.is_reachable("127.0.0.1", free_port()) is False
+
+
+# --------------------------------------------------------------------------- #
+# 2.1.0 transport / toolset resolution (D09/D12) — additive contract checks
+# --------------------------------------------------------------------------- #
+
+
+def test_parse_transport_accepts_three_values() -> None:
+    """The three documented transports parse; unknown values are rejected."""
+    from server.config import parse_transport
+
+    assert parse_transport("stdio") == "stdio"
+    assert parse_transport("http") == "http"
+    assert parse_transport("sse") == "sse"
+    with pytest.raises(ValueError):
+        parse_transport("grpc")
+
+
+def test_resolve_toolsets_honours_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GODOT_MCP_TOOLSETS is honoured as the env layer of toolset gating."""
+    from server.config import resolve_toolsets
+
+    monkeypatch.setenv("GODOT_MCP_TOOLSETS", "blender")
+    resolved = resolve_toolsets()
+    assert resolved["blender"] is True
+    assert resolved["core"] is False  # explicit selection replaces defaults

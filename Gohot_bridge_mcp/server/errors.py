@@ -1,8 +1,15 @@
 """Error types and error-code helpers for the Godot Bridge MCP server.
 
-All failures that reach an MCP tool are normalised into a plain dict:
+All failures that reach an MCP tool are normalised into the shared envelope:
 
-    {"ok": False, "error": {"code": int, "message": str, "hint": str, "context": {}}}
+    {"ok": False, "data": None,
+     "error": {"code": int, "message": str, "hint": str,
+               "context": {}, "category": str}}
+
+``category`` is one of four fixed values (D14 / PROTOCOL §5): ``environment``,
+``version``, ``operation``, ``parse``. Code values never change; the category is
+derived from them by :data:`CODE_CATEGORY`. The same four categories are emitted
+by the Godot side (``core/errors.gd``).
 """
 
 from typing import Any, Dict, List, Optional
@@ -58,6 +65,66 @@ ERROR_NAMES: Dict[int, str] = {
 
 _MAX_TRACE_ENTRIES = 8
 
+# The four fixed error categories (D14 / PROTOCOL.md §5). No fifth category.
+CATEGORY_ENVIRONMENT = "environment"
+CATEGORY_VERSION = "version"
+CATEGORY_OPERATION = "operation"
+CATEGORY_PARSE = "parse"
+VALID_CATEGORIES = frozenset(
+    {CATEGORY_ENVIRONMENT, CATEGORY_VERSION, CATEGORY_OPERATION, CATEGORY_PARSE}
+)
+
+# Every protocol code value stays unchanged; only a code -> category lookup is
+# added. Codes not listed fall back to ``operation`` via ``category_for_code``.
+CODE_CATEGORY: Dict[int, str] = {
+    JSON_PARSE_ERROR: CATEGORY_PARSE,
+    INVALID_REQUEST: CATEGORY_PARSE,
+    METHOD_NOT_FOUND: CATEGORY_PARSE,
+    INVALID_PARAMS: CATEGORY_PARSE,
+    INTERNAL_ERROR: CATEGORY_OPERATION,
+    NO_ACTIVE_SCENE: CATEGORY_OPERATION,
+    NODE_NOT_FOUND: CATEGORY_OPERATION,
+    PROPERTY_NOT_FOUND: CATEGORY_OPERATION,
+    CODEC_MISMATCH: CATEGORY_PARSE,
+    PATH_OUTSIDE_PROJECT: CATEGORY_PARSE,
+    RESOURCE_NOT_FOUND: CATEGORY_ENVIRONMENT,
+    SCRIPT_COMPILE_ERROR: CATEGORY_PARSE,
+    RUNTIME_NOT_RUNNING: CATEGORY_ENVIRONMENT,
+    UNDO_FAILED: CATEGORY_OPERATION,
+    TIMEOUT: CATEGORY_ENVIRONMENT,  # 124 -> environment (Q7)
+    AUTH_FAILED: CATEGORY_ENVIRONMENT,
+    PERMISSION_DENIED: CATEGORY_ENVIRONMENT,
+    FILE_EXISTS: CATEGORY_OPERATION,
+    UNSUPPORTED: CATEGORY_VERSION,
+    BRIDGE_ERROR: CATEGORY_ENVIRONMENT,
+}
+
+# Public ABI: stable process exit codes -> category (D14 / §5.5).
+EXIT_CODE_CATEGORY: Dict[int, str] = {
+    127: CATEGORY_ENVIRONMENT,  # CLI/tool not found
+    124: CATEGORY_ENVIRONMENT,  # timeout
+    3: CATEGORY_VERSION,
+    4: CATEGORY_OPERATION,
+    5: CATEGORY_PARSE,
+}
+
+# Symbolic aliases used by the transport ABI (T06).
+EXIT_ENVIRONMENT = 127
+EXIT_TIMEOUT = 124
+EXIT_VERSION = 3
+EXIT_OPERATION = 4
+EXIT_PARSE = 5
+
+
+def category_for_code(code: int) -> str:
+    """Return the fixed category for a protocol error code (default operation)."""
+    return CODE_CATEGORY.get(int(code), CATEGORY_OPERATION)
+
+
+def category_for_exit_code(exit_code: int) -> str:
+    """Return the fixed category for a process exit code (default operation)."""
+    return EXIT_CODE_CATEGORY.get(int(exit_code), CATEGORY_OPERATION)
+
 
 class GodotError(Exception):
     """An error reported by the Godot editor or by the transport layer.
@@ -68,6 +135,8 @@ class GodotError(Exception):
         hint: Actionable suggestion for the agent, may be empty.
         context: Extra JSON-safe details (path, property, method, ...).
         trace: Up to 8 short GDScript source references.
+        category: One of the four fixed categories; derived from *code* unless
+            explicitly supplied (e.g. by a connector wrapping a native error).
     """
 
     def __init__(
@@ -77,12 +146,14 @@ class GodotError(Exception):
         hint: str = "",
         context: Optional[Dict[str, Any]] = None,
         trace: Optional[List[str]] = None,
+        category: Optional[str] = None,
     ) -> None:
         self.code = int(code)
         self.message = str(message)
         self.hint = str(hint)
         self.context: Dict[str, Any] = dict(context or {})
         self.trace: List[str] = [str(item) for item in (trace or [])][:_MAX_TRACE_ENTRIES]
+        self.category = category if category in VALID_CATEGORIES else category_for_code(self.code)
         super().__init__(self.message)
 
     @property
@@ -91,14 +162,16 @@ class GodotError(Exception):
         return ERROR_NAMES.get(self.code, "unknown_error")
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert to the MCP tool error payload (no traceback, no trace leak)."""
+        """Convert to the shared error envelope (no traceback, no trace leak)."""
         return {
             "ok": False,
+            "data": None,
             "error": {
                 "code": self.code,
                 "message": self.message,
                 "hint": self.hint,
                 "context": self.context,
+                "category": self.category,
             },
         }
 
@@ -159,10 +232,20 @@ __all__ = [
     "AuthError",
     "BRIDGE_ERROR",
     "BridgeTimeoutError",
+    "CODE_CATEGORY",
     "ConfigError",
     "ERROR_NAMES",
+    "EXIT_ENVIRONMENT",
+    "EXIT_OPERATION",
+    "EXIT_PARSE",
+    "EXIT_TIMEOUT",
+    "EXIT_VERSION",
+    "EXIT_CODE_CATEGORY",
     "GodotError",
     "TIMEOUT",
+    "VALID_CATEGORIES",
+    "category_for_code",
+    "category_for_exit_code",
     "error_payload",
     "internal_error",
 ]

@@ -33,6 +33,11 @@ LEGACY_TOOLS = {
     "execute_script",
 }
 
+# Neutral/aggregate names introduced in 2.1.0 that intentionally do not carry
+# the godot_ prefix (Q8 neutral alias + T09 aggregate tool). They are part of
+# the documented surface, not legacy v1 aliases.
+NEUTRAL_TOOLS = {"get_capabilities", "node_patch"}
+
 # Tools whose failure mode is the point of the tool (they report ok:false by design).
 NON_FAILING_TOOLS = {"godot_check_script"}
 
@@ -77,7 +82,11 @@ async def test_legacy_v1_tools_are_kept(tool_cache: Dict[str, Any]) -> None:
 @pytest.mark.asyncio
 async def test_v2_tools_use_the_godot_prefix(tool_cache: Dict[str, Any]) -> None:
     """PROTOCOL.md §7: v2 tools are named ``godot_<group>_<action>``."""
-    unprefixed = {name for name in tool_cache if not name.startswith("godot_")} - LEGACY_TOOLS
+    unprefixed = (
+        {name for name in tool_cache if not name.startswith("godot_")}
+        - LEGACY_TOOLS
+        - NEUTRAL_TOOLS
+    )
     assert not unprefixed, f"tools without the godot_ prefix: {sorted(unprefixed)}"
 
     single_verb = {"godot_ping", "godot_undo", "godot_redo"}
@@ -216,6 +225,7 @@ async def test_tool_error_payload_is_structured(mcp_fake: McpHandle) -> None:
     assert error["code"] == 1002
     assert error["hint"]
     assert error["context"] == {"path": "Ghost"}
+    assert error["category"] == "operation"  # D14: every error carries a category
     assert mcp_fake.fake.count("node.get") == 1
 
 

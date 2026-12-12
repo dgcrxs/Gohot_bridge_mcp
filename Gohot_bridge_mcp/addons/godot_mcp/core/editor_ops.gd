@@ -18,6 +18,10 @@ const HINT_NAMES := {PROPERTY_HINT_NONE: "none", PROPERTY_HINT_RANGE: "range", P
 	PROPERTY_HINT_OBJECT_ID: "object_id", PROPERTY_HINT_ARRAY_TYPE: "array_type"}
 
 var _plugin: Object = null
+## Batch flag for node_patch: while true, _begin/_commit do not open or commit
+## their own action, so one create_action wraps all atomic writes (D16).
+var _batch_mgr: EditorUndoRedoManager = null
+
 
 func _init(plugin: Object) -> void:
 	_plugin = plugin
@@ -59,6 +63,7 @@ func handle(action: String, params: Dictionary) -> Dictionary:
 		"editor.project_settings": return _editor_project_settings(params)
 		"editor.set_project_setting": return _editor_set_project_setting(params)
 		"editor.autoloads": return _editor_autoloads(params)
+		"node_patch": return _node_patch(params)
 	return _err(-32601, "method '%s' is not handled by editor_ops" % action, "Call get_capabilities to list methods.", {"method": action})
 
 # ------------------------------------------------------------- infrastructure
@@ -157,14 +162,18 @@ func _undo_mgr() -> EditorUndoRedoManager:
 	return null
 
 ## Starts one undo action; callers add do/undo entries and then commit.
+## During a node_patch batch, returns the shared manager without opening a new
+## action, so a single create_action wraps all atomic writes (D16).
 func _begin(action_name: String) -> EditorUndoRedoManager:
+	if _batch_mgr != null: return _batch_mgr
 	var mgr: EditorUndoRedoManager = _undo_mgr()
 	if mgr == null: return null
 	mgr.create_action(action_name)
 	return mgr
 
 func _commit(mgr: EditorUndoRedoManager) -> void:
-	if mgr != null: mgr.commit_action()
+	if mgr == null or _batch_mgr != null: return
+	mgr.commit_action()
 
 func _log(method: String, extra: Dictionary = {}) -> void:
 	if _plugin == null or not _plugin.has_method("log_event"): return
@@ -961,3 +970,70 @@ func _editor_autoloads(_p: Dictionary) -> Dictionary:
 		var raw := String(ProjectSettings.get_setting(key))
 		out.append({"name": key.trim_prefix("autoload/"), "path": raw.trim_prefix("*"), "enabled": raw.begins_with("*")})
 	return {"autoloads": out}
+
+# ---------------------------------------------------------------- node patch
+## Applies a batch of node edits inside ONE undo action (D16, R6).
+##
+## The atomic write helpers (_node_add/_prop_set/etc.) already register their
+## do/undo mutations through _begin/_commit. Setting _batch_mgr makes those
+## helpers share the single action opened here, so one undo reverts the whole
+## batch. No new undo mechanism is introduced.
+func _node_patch(p: Dictionary) -> Dictionary:
+	var patches: Array = p.get("patches", []) if p.get("patches", []) is Array else []
+	if patches.is_empty():
+		return _err(-32602, "patches must be a non-empty array", "Send at least one patch operation.", {"param": "patches"})
+	# Validate every op before any write so a typo never leaves a half-applied batch.
+	for index in patches.size():
+		var patch: Variant = patches[index]
+		if not (patch is Dictionary):
+			return _err(-32602, "patches[%d] must be an object" % index, "Each patch is a dictionary with an 'op' field.")
+		var op := String((patch as Dictionary).get("op", ""))
+		if not _patch_op_supported(op):
+			return _err(-32602, "unsupported patch op '%s' at index %d" % [op, index],
+				"Supported: add_node, remove_node, rename_node, move_node, duplicate_node, set_property, set_properties.",
+				{"index": index, "op": op})
+
+	var mgr: EditorUndoRedoManager = _undo_mgr()
+	if mgr == null: return _no_undo()
+	var action_name := _s(p, "action_name", "MCP: node_patch")
+	mgr.create_action(action_name)
+	_batch_mgr = mgr
+	var results: Array = []
+	var first_error: Dictionary = {}
+	for index in patches.size():
+		var patch: Dictionary = patches[index]
+		var op := String(patch.get("op", ""))
+		var result := _apply_patch(op, patch)
+		if McpErrors.is_error(result):
+			first_error = result
+			break
+		results.append({"op": op, "result": result})
+	_batch_mgr = null
+	if not first_error.is_empty():
+		# A validated patch still failed at write time: drop the whole action.
+		mgr.commit_action()
+		mgr.undo()
+		return first_error
+	mgr.commit_action()
+	_log("node_patch", {"count": results.size()})
+	return {"applied": results.size(), "count": results.size(), "results": results}
+
+
+func _patch_op_supported(op: String) -> bool:
+	match op:
+		"add_node", "remove_node", "rename_node", "move_node", "duplicate_node", "set_property", "set_properties":
+			return true
+	return false
+
+
+## Dispatches one validated patch to the existing atomic write helper.
+func _apply_patch(op: String, patch: Dictionary) -> Dictionary:
+	match op:
+		"add_node": return _node_add(patch)
+		"remove_node": return _node_remove(patch)
+		"rename_node": return _node_rename(patch)
+		"move_node": return _node_move(patch)
+		"duplicate_node": return _node_duplicate(patch)
+		"set_property": return _prop_set(patch)
+		"set_properties": return _prop_set_many(patch)
+	return _err(-32602, "unsupported patch op '%s'" % op, "", {"op": op})

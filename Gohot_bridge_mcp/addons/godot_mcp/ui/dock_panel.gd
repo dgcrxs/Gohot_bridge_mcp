@@ -28,6 +28,10 @@ const COLOR_WARN := Color(0.92, 0.75, 0.28)
 const COLOR_IDLE := Color(0.55, 0.56, 0.60)
 const COLOR_TEXT := Color(0.80, 0.82, 0.86)
 
+## Dock metadata set by editor_dock_adapter.gd (title / icon).
+var _dock_title := "MCP"
+var _dock_icon: Texture2D = null
+
 ## Owning EditorPlugin (provides get_status(), start_server(), stop_server()).
 var host: Variant = null
 
@@ -57,6 +61,24 @@ func _init(plugin: Variant = null) -> void:
 func _ready() -> void:
 	_refresh_status()
 	_refresh_logs()
+
+## Exposed for editor_dock_adapter.gd: apply dock title/icon metadata.
+## Does not touch the panel's business logic or transport rows.
+func set_dock_metadata(title: String, icon: Texture2D = null) -> void:
+	_dock_title = title
+	_dock_icon = icon
+	name = "GodotBridgeMcpDock"
+	if title.is_empty():
+		return
+	set_meta("dock_title", title)
+	if icon != null:
+		set_meta("dock_icon", icon)
+	# Reflect the title in the header label without rebuilding the panel.
+	var header := get_node_or_null("Layout/Header/Title") as Label
+	if header != null:
+		header.text = title
+
+
 # --------------------------------------------------------------------- layout
 ## Builds the whole panel; every node is created here with add_child().
 func _build() -> void:

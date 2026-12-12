@@ -130,3 +130,57 @@ python <REPO>/Gohot_bridge_mcp/addons/godot_mcp/server.py   # 直接运行，std
 ```bash
 npx @modelcontextprotocol/inspector python <REPO>/Gohot_bridge_mcp/addons/godot_mcp/server.py
 ```
+
+---
+
+## 2.1.0 — mcp.json 迁移示例与 --transport
+
+### 从 2.0.x 配置迁移
+
+旧的 stdio 配置无需修改即可工作（协议仍是 2.0，工具名不变）。若要使用新能力，
+只需在 `env` 中增加门控/传输变量：
+
+```json
+{
+  "mcpServers": {
+    "godot": {
+      "command": "python",
+      "args": ["<REPO>/Gohot_bridge_mcp/addons/godot_mcp/server.py"],
+      "env": {
+        "GODOT_MCP_PROJECT": "<ABS_PATH_TO_GODOT_PROJECT>",
+        "GODOT_MCP_TOOLSETS": "core,edit,runtime,blender",
+        "GODOT_MCP_BLENDER_TOKEN": "<ADDON_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+`GODOT_MCP_TOOLSETS` 可省略（默认 Godot 三组开、blender 关）。`blender_run_python`
+还需额外 `GODOT_MCP_BLENDER_PYTHON=1`（双重 opt-in，默认不要开）。
+
+### 传输 ABI
+
+服务端默认 `stdio`。可用 `--transport` 指定其它传输；`--http` 仍可用但已弃用：
+
+```bash
+godot-bridge-mcp --transport stdio                 # 默认
+godot-bridge-mcp --transport http --port 8000      # streamable-http
+godot-bridge-mcp --transport sse                   # SSE（SDK 不支持时回退 http）
+godot-bridge-mcp --http 127.0.0.1:8000             # 旧别名，等价于 --transport http
+```
+
+- HTTP/SSE 客户端把 `command/args` 换成对应的 `url`（如 `http://127.0.0.1:8000/mcp`）。
+- 端口可用 `--port`、`GODOT_MCP_HTTP_PORT` 或 mcp.json 的 `port` 配置；
+  优先级 CLI > env > mcp.json > 默认。
+- `--schema` 打印全部类型化 JSON schema（单行），供客户端生成工具定义。
+
+### 新增环境变量速查
+
+| 变量 | 作用 |
+|---|---|
+| `GODOT_MCP_TOOLSETS` | 工具组选择（逗号分隔） |
+| `GODOT_MCP_TRANSPORT` / `GODOT_MCP_HTTP_HOST` / `GODOT_MCP_HTTP_PORT` | 传输配置 |
+| `GODOT_MCP_RUNTIME=1` | 导出构建中放行 autoload 运行时桥 |
+| `GODOT_MCP_BLENDER_HOST` / `GODOT_MCP_BLENDER_PORT` / `GODOT_MCP_BLENDER_TOKEN` | Blender addon 连接 |
+| `GODOT_MCP_BLENDER_PYTHON=1` | `blender_run_python` 第二重 opt-in |

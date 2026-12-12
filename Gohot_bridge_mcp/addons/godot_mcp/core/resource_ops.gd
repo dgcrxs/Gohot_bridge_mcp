@@ -78,6 +78,7 @@ func handle(action: String, params: Dictionary) -> Dictionary:
 		"res.delete": return _res_delete(params)
 		"res.dependencies": return _res_dependencies(params)
 		"res.reimport": return _res_reimport(params)
+		"refresh_and_import": return _refresh_and_import(params)
 		"file.read": return _file_read(params)
 		"file.write": return _file_write(params)
 		"fs.search": return _fs_search(params)
@@ -514,6 +515,41 @@ func _res_reimport(_p: Dictionary) -> Dictionary:
 		return _err(1014, "the editor filesystem API is not available", "Upgrade to Godot 4.3 or newer.")
 	filesystem.scan()
 	return {"scanned": true, "files": 0}
+
+## Composable asset bridge (T09 / §6.2): scan the filesystem, trigger import of
+## an optional path, and report the imported resource. Consumed by the pipeline
+## ``refresh_and_import`` stage after a Blender GLB export.
+##
+## Args:
+##   path: Optional res:// path of the freshly written asset to import.
+##   scan: When false, skip the full filesystem scan (default true).
+## Returns:
+##   {"scanned": bool, "imported": bool, "resource_path": str, "path": str}
+func _refresh_and_import(p: Dictionary) -> Dictionary:
+	if not EditorInterface.has_method("get_resource_filesystem"):
+		return _err(1014, "the editor filesystem API is not available", "Upgrade to Godot 4.3 or newer.")
+	var filesystem = EditorInterface.get_resource_filesystem()
+	if filesystem == null or not filesystem.has_method("scan"):
+		return _err(1014, "the editor filesystem API is not available", "Upgrade to Godot 4.3 or newer.")
+	var do_scan := _b(p, "scan", true)
+	if do_scan:
+		filesystem.call("scan")
+	var path := _s(p, "path")
+	var imported := false
+	var resource_path := ""
+	if not path.is_empty():
+		var safe := _safe_path(path, false)
+		if not safe.get("ok", false):
+			return safe
+		resource_path = String(safe["path"])
+		# Reimport through the filesystem when the API is exposed (4.4+);
+		# otherwise scan() is sufficient and load() confirms availability.
+		if filesystem.has_method("reimport_files"):
+			var paths := PackedStringArray()
+			paths.append(resource_path)
+			filesystem.call("reimport_files", paths)
+		imported = ResourceLoader.exists(resource_path)
+	return {"scanned": do_scan, "imported": imported, "resource_path": resource_path, "path": path}
 
 # ---------------------------------------------------------------------- file
 func _file_read(p: Dictionary) -> Dictionary:

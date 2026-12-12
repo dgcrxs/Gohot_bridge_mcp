@@ -13,14 +13,28 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import PROTOCOL_VERSION, SERVER_NAME, __version__, sdkcompat
 from .bridge import reset_bridge, rpc, set_default_config
-from .config import BridgeConfig, resolve_config
-from .errors import GodotError, error_payload
+from .config import (
+    DEFAULT_HTTP_HOST,
+    DEFAULT_HTTP_PORT,
+    BridgeConfig,
+    parse_transport,
+    resolve_config,
+    resolve_toolsets,
+    resolve_transport,
+)
+from .errors import (
+    EXIT_ENVIRONMENT,
+    EXIT_OPERATION,
+    EXIT_PARSE,
+    EXIT_TIMEOUT,
+    EXIT_VERSION,
+    GodotError,
+    error_payload,
+)
+from .schemas import schema_json
 from .tools import register_all
 
 logger = logging.getLogger("godot_bridge.server")
-
-DEFAULT_HTTP_HOST = "127.0.0.1"
-DEFAULT_HTTP_PORT = 8000
 
 INSTRUCTIONS = (
     "Control a running Godot 4 editor through the Godot Bridge plugin (protocol 2.0).\n"
@@ -52,13 +66,19 @@ def configure_logging(level: int = logging.INFO) -> None:
 # ---------------------------------------------------------------------- server
 
 
-def create_server(host: Optional[str] = None, port: Optional[int] = None) -> Any:
-    """Build the MCP server with every tool, resource and prompt registered.
+def create_server(
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    enabled_toolsets: Optional[Dict[str, bool]] = None,
+) -> Any:
+    """Build the MCP server with every enabled tool, resource and prompt.
 
     Args:
         host: Optional bind host for HTTP transports (ignored by the SDKs that
             take it from their own settings object).
         port: Optional bind port for HTTP transports.
+        enabled_toolsets: Optional ``{group: bool}`` toolset map; ``None`` uses
+            the compatibility defaults (Godot groups on, Blender off).
     Returns:
         MCPServer | FastMCP: ready-to-run server instance.
     """
@@ -71,7 +91,7 @@ def create_server(host: Optional[str] = None, port: Optional[int] = None) -> Any
         server = sdkcompat.MCPServer(SERVER_NAME, **kwargs)
     except TypeError:
         server = sdkcompat.MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
-    count = register_all(server)
+    count = register_all(server, enabled_toolsets)
     _register_resources(server)
     _register_prompts(server)
     logger.debug("server ready: %s tool modules registered", count)
@@ -79,7 +99,8 @@ def create_server(host: Optional[str] = None, port: Optional[int] = None) -> Any
 
 
 def _json(payload: Any) -> str:
-    return json.dumps(payload, ensure_ascii=False, indent=2)
+    """Serialize one payload as a single JSON line (stdout discipline, R9)."""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 async def _safe_rpc(method: str, params: Optional[Dict[str, Any]] = None) -> str:
@@ -203,7 +224,7 @@ def parse_http_target(value: str) -> Tuple[str, int]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the command line parser."""
+    """Build the command line parser (R4/R7/R8)."""
     parser = argparse.ArgumentParser(
         prog="godot-bridge-mcp",
         description="MCP server for the Godot Bridge editor plugin (protocol 2.0).",
@@ -212,12 +233,30 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--token", default=None, help="Bridge auth token; omit to read the handshake file.")
     parser.add_argument("--project", default=None, help="Godot project directory used to find .godot/mcp_bridge.json.")
     parser.add_argument(
+        "--transport",
+        default=None,
+        metavar="{stdio,http,sse}",
+        help="MCP transport to serve (default stdio).",
+    )
+    parser.add_argument(
         "--http",
         nargs="?",
         const=f"{DEFAULT_HTTP_HOST}:{DEFAULT_HTTP_PORT}",
         default=None,
         metavar="[host:port]",
-        help="Serve streamable HTTP instead of stdio (default 127.0.0.1:8000).",
+        help="DEPRECATED alias for --transport http (optional host:port).",
+    )
+    parser.add_argument(
+        "--toolset",
+        default=None,
+        metavar="GROUPS",
+        help="Comma-separated toolsets: core,edit,runtime,blender (or 'none'); "
+        "overrides GODOT_MCP_TOOLSETS.",
+    )
+    parser.add_argument(
+        "--schema",
+        action="store_true",
+        help="Print all typed JSON schemas as one JSON line and exit.",
     )
     parser.add_argument("--version", action="store_true", help="Print the server version and exit.")
     return parser
@@ -233,38 +272,109 @@ async def _resolve_startup_config(args: argparse.Namespace) -> Optional[BridgeCo
 
 
 def _run_server(server: Any, transport: str, host: str, port: int) -> None:
-    """Run the MCP server on the requested transport."""
+    """Run the MCP server on the requested transport.
+
+    stdio speaks the MCP framing directly; ``http`` maps to the SDK's
+    streamable-http mode; ``sse`` maps to its legacy SSE mode where available
+    and falls back to streamable-http on SDKs that dropped SSE.
+    """
     if transport == "stdio":
         server.run("stdio")
         return
+    sdk_mode = "streamable-http" if transport == "http" else "sse"
     try:
-        server.run("streamable-http", host=host, port=port)
+        server.run(sdk_mode, host=host, port=port)
     except TypeError:  # SDK reads host/port from its own settings
-        server.run("streamable-http")
+        server.run(sdk_mode)
+
+
+def _exit_code_for_error(exc: BaseException) -> int:
+    """Map a startup failure onto the stable public exit code (D14/R8)."""
+    if isinstance(exc, GodotError):
+        if exc.code == 1010:  # TIMEOUT -> 124
+            return EXIT_TIMEOUT
+        return {
+            "environment": EXIT_ENVIRONMENT,
+            "version": EXIT_VERSION,
+            "operation": EXIT_OPERATION,
+            "parse": EXIT_PARSE,
+        }.get(exc.category, EXIT_OPERATION)
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return EXIT_TIMEOUT
+    if isinstance(exc, (ValueError, TypeError, json.JSONDecodeError)):
+        return EXIT_PARSE
+    return EXIT_OPERATION
+
+
+def _stdout_line(payload: Any) -> None:
+    """Emit exactly one JSON line on stdout (R9)."""
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """CLI entry point used by the ``godot-bridge-mcp`` console script."""
+    """CLI entry point used by the ``godot-bridge-mcp`` console script.
+
+    stdout carries only MCP frames or CLI JSON (one line); diagnostics and
+    deprecation warnings go to stderr. Parse / transport / capability failures
+    return the stable exit codes 5 / 127 / 124 / 3 / 4.
+    """
     parser = build_parser()
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse parse failure -> stable 5
+        return EXIT_PARSE if exc.code not in (0,) else 0
     configure_logging()
+
     if args.version:
-        sys.stdout.write(f"godot-bridge-mcp {__version__} (protocol {PROTOCOL_VERSION}, {sdkcompat.SDK_API_PATH})\n")
+        sys.stdout.write(
+            f"godot-bridge-mcp {__version__} (protocol {PROTOCOL_VERSION}, {sdkcompat.SDK_API_PATH})\n"
+        )
         return 0
-    config = asyncio.run(_resolve_startup_config(args))
+    if args.schema:
+        sys.stdout.write(schema_json() + "\n")
+        return 0
+
+    # Resolve transport (CLI > env > mcp.json > default) with an explicit
+    # invalid-value check so bad --transport values map to exit code 5.
+    try:
+        resolved = resolve_transport(args.transport, args.http, args.port)
+        transport = parse_transport(resolved.transport)
+    except ValueError as exc:
+        logger.error("invalid transport: %s", exc)
+        return EXIT_PARSE
+    host, port = resolved.host, resolved.port
+    if resolved.deprecated_http:
+        logger.warning("--http is deprecated; use --transport http [host:port] instead")
+
+    # Resolve toolset gating once, before any tool is registered.
+    toolset_map = resolve_toolsets(args.toolset)
+    logger.debug("toolsets: %s", toolset_map)
+
+    try:
+        config = asyncio.run(_resolve_startup_config(args))
+    except GodotError as exc:
+        logger.error("bridge configuration failed: %s", exc.message)
+        return _exit_code_for_error(exc)
     if config is not None:
         set_default_config(config)
         logger.info("bridge config: %s", config.describe())
     else:
         logger.info("bridge config: unresolved, will retry lazily on the first tool call")
-    transport = "streamable-http" if args.http else "stdio"
-    host, port = parse_http_target(args.http) if args.http else (DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT)
-    server = create_server(None if transport == "stdio" else host, None if transport == "stdio" else port)
+
+    server = create_server(
+        None if transport == "stdio" else host,
+        None if transport == "stdio" else port,
+        enabled_toolsets=toolset_map,
+    )
     logger.info("serving %s over %s (version %s)", SERVER_NAME, transport, __version__)
     try:
         _run_server(server, transport, host, port)
     except KeyboardInterrupt:
         logger.info("server interrupted, shutting down")
+    except (GodotError, ValueError, OSError, asyncio.TimeoutError, TimeoutError) as exc:
+        logger.error("server aborted: %s", exc)
+        return _exit_code_for_error(exc)
     finally:
         try:
             asyncio.run(reset_bridge())
