@@ -107,6 +107,32 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "port_conflict: kills/restarts the editor, run alone")
 
 
+# Environment variables that influence toolset gating / transports / connectors
+# must not leak between tests. Each test starts from a known baseline.
+_GODOT_MCP_ENV_KEYS = (
+    "GODOT_MCP_TOOLSETS",
+    "GODOT_MCP_TRANSPORT",
+    "GODOT_MCP_HTTP_HOST",
+    "GODOT_MCP_HTTP_PORT",
+    "GODOT_MCP_BLENDER_PYTHON",
+    "GODOT_MCP_BLENDER_HOST",
+    "GODOT_MCP_BLENDER_PORT",
+    "GODOT_MCP_BLENDER_TOKEN",
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated_godot_mcp_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Remove connector/transport env switches before every test.
+
+    Bridge discovery vars (PORT/TOKEN/PROJECT/HANDSHAKE) are intentionally left
+    untouched because existing fixtures rely on setting them explicitly.
+    """
+    for key in _GODOT_MCP_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    yield
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Restore ``main.tscn`` if a test left the project on disk modified."""
     process = _GAME.get("process")
@@ -194,6 +220,30 @@ async def bridge_factory() -> Any:
     finally:
         for bridge in made:
             await bridge.close()
+
+
+@pytest_asyncio.fixture
+async def fake_blender() -> Any:
+    """Factory fixture: ``await fake_blender()`` returns a started FakeBlender.
+
+    The fake speaks the addon's newline-framed JSON-RPC wire (token handshake +
+    method replies) so ``BlenderAdapter`` can be tested without real Blender.
+    """
+    from tests.fake_blender import FakeBlender
+
+    started: List[FakeBlender] = []
+
+    async def make(**kwargs: Any) -> FakeBlender:
+        server = FakeBlender(**kwargs)
+        await server.start()
+        started.append(server)
+        return server
+
+    try:
+        yield make
+    finally:
+        for server in started:
+            await server.stop()
 
 
 @pytest_asyncio.fixture
@@ -387,7 +437,7 @@ def _spawn_game() -> Optional[subprocess.Popen]:
     """Launch a headless game process for the runtime tests."""
     if not GODOT_BIN.is_file() or not (PROJECT_DIR / "project.godot").is_file():
         return None
-    log = open("/tmp/gdproj/qa-game-pytest.log", "wb")
+    log = open(PROJECT_DIR / "qa-game-pytest.log", "wb")
     return subprocess.Popen(
         [str(GODOT_BIN), "--headless", "--path", str(PROJECT_DIR)],
         stdout=log,

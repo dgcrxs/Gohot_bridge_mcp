@@ -1,0 +1,23 @@
+{
+  "name": "godot",
+  "version": "1.0.0",
+  "display_name": "Godot Editor Bridge",
+  "toolset": "core",
+  "category": "engine",
+  "access": "socket",
+  "adapter": "server.connectors.godot.GodotAdapter",
+  "risk": "write",
+  "maturity": "stable",
+  "capabilities": [
+    {"name": "godot_ping", "annotations": {"read_only": true, "destructive": false, "idempotent": true}, "description": "Health probe of the connected editor."},
+    {"name": "godot_get_capabilities", "annotations": {"read_only": true, "destructive": false, "idempotent": true}, "description": "List editor RPC capabilities."},
+    {"name": "godot_get_scene_tree", "annotations": {"read_only": true, "destructive": false, "idempotent": true}, "description": "Read the edited scene tree."},
+    {"name": "node_patch", "annotations": {"read_only": false, "destructive": false, "idempotent": false}, "description": "Apply multiple node edits in one undo action."},
+    {"name": "godot_run_scene", "annotations": {"read_only": false, "destructive": false, "idempotent": false}, "description": "Launch the scene in the game process."}
+  ],
+  "credentials": {"provider": "env", "env_key": "GODOT_MCP_TOKEN"},
+  "timeout": 30,
+  "retry": {"max_attempts": 2, "backoff": 1.0},
+  "default_enabled": true,
+  "probe": {"method": "ping", "interval": 30}
+}

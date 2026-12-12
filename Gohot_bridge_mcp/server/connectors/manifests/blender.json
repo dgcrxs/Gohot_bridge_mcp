@@ -1,0 +1,26 @@
+{
+  "name": "blender",
+  "version": "1.0.0",
+  "display_name": "Blender DCC Bridge",
+  "toolset": "blender",
+  "category": "dcc",
+  "access": "socket",
+  "adapter": "server.connectors.blender.BlenderAdapter",
+  "risk": "write",
+  "maturity": "beta",
+  "capabilities": [
+    {"name": "blender_get_scene", "annotations": {"read_only": true, "destructive": false, "idempotent": true}, "description": "Read the current Blender scene (read-only, no undo push)."},
+    {"name": "blender_create_object", "annotations": {"read_only": false, "destructive": false, "idempotent": false}, "description": "Create one object (single undo_push on Blender stack)."},
+    {"name": "blender_export_gltf", "annotations": {"read_only": false, "destructive": false, "idempotent": false}, "description": "Export GLB (default) or glTF separate; reports axis/scale/texture mode."},
+    {"name": "pipeline_import_asset", "annotations": {"read_only": false, "destructive": false, "idempotent": false}, "description": "Blender export -> Godot refresh_and_import cross-app pipeline."},
+    {"name": "blender_viewport_screenshot", "annotations": {"read_only": true, "destructive": false, "idempotent": true}, "description": "Offscreen viewport PNG base64; unavailable in headless (P1)."},
+    {"name": "blender_assign_material", "annotations": {"read_only": false, "destructive": false, "idempotent": true}, "description": "Assign a material to one object, single undo step (P1)."},
+    {"name": "blender_set_materials", "annotations": {"read_only": false, "destructive": false, "idempotent": true}, "description": "Batch material assignment in one undo work unit (P1)."},
+    {"name": "blender_run_python", "annotations": {"read_only": false, "destructive": true, "idempotent": false}, "description": "Run arbitrary Python in Blender (double opt-in, default off, stderr audit)."}
+  ],
+  "credentials": {"provider": "env", "env_key": "GODOT_MCP_BLENDER_TOKEN"},
+  "timeout": 30,
+  "retry": {"max_attempts": 1, "backoff": 0},
+  "default_enabled": false,
+  "probe": {"method": "get_scene", "interval": 30}
+}

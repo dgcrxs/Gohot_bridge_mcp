@@ -5,6 +5,10 @@ Resolution order (PROTOCOL.md section 1):
     2. environment variables (GODOT_MCP_PORT / GODOT_MCP_TOKEN / GODOT_MCP_PROJECT / GODOT_MCP_HANDSHAKE)
     3. ``<project>/.godot/mcp_bridge.json`` found by walking up from the cwd (max 6 levels)
     4. an unauthenticated ``ping`` scan of 127.0.0.1:8765..8784
+
+Transport / toolset settings are resolved separately by :func:`resolve_transport`
+and :func:`resolve_toolsets`, following the CLI > env > mcp.json > manifest
+default precedence (D09/D12). No new configuration file is introduced.
 """
 
 import asyncio
@@ -14,7 +18,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import websockets
 
@@ -137,7 +141,7 @@ def _validate_handshake(data: Dict[str, Any], path: Path) -> None:
     if not major_text.isdigit() or int(major_text) != PROTOCOL_MAJOR:
         raise ConfigError(
             f"handshake protocol {protocol!r} at {path} is incompatible (expected {PROTOCOL_MAJOR}.x)",
-            "Upgrade both sides: pip install -U godot-bridge-mcp and reinstall the addon from v2.0.0.",
+            "Upgrade both sides: pip install -U godot-bridge-mcp and reinstall the addon plugin.",
             {"handshake_path": str(path), "protocol": protocol},
         )
     if not isinstance(data.get("port"), int):
@@ -331,15 +335,158 @@ async def resolve_config(
     return resolved
 
 
+# ---------------------------------------------------------------- transport ABI
+
+VALID_TRANSPORTS = ("stdio", "http", "sse")
+DEFAULT_TRANSPORT = "stdio"
+DEFAULT_HTTP_HOST = "127.0.0.1"
+DEFAULT_HTTP_PORT = 8000
+ENV_TRANSPORT = "GODOT_MCP_TRANSPORT"
+ENV_HTTP_HOST = "GODOT_MCP_HTTP_HOST"
+ENV_HTTP_PORT = "GODOT_MCP_HTTP_PORT"
+ENV_TOOLSETS = "GODOT_MCP_TOOLSETS"
+
+
+@dataclass
+class TransportConfig:
+    """Resolved MCP transport settings.
+
+    Attributes:
+        transport: One of ``stdio`` / ``http`` / ``sse``.
+        host: Bind host for HTTP transports.
+        port: Bind port for HTTP transports.
+        source: Human readable provenance of the choice.
+        deprecated_http: True when ``--http`` triggered HTTP mode.
+    """
+
+    transport: str = DEFAULT_TRANSPORT
+    host: str = DEFAULT_HTTP_HOST
+    port: int = DEFAULT_HTTP_PORT
+    source: str = "default"
+    deprecated_http: bool = False
+
+
+def parse_transport(value: Optional[str]) -> str:
+    """Validate a transport name, returning ``stdio`` for empty input."""
+    name = (value or "").strip().lower()
+    if not name:
+        return DEFAULT_TRANSPORT
+    if name == "streamable-http":  # tolerate the SDK name as an alias
+        return "http"
+    if name not in VALID_TRANSPORTS:
+        raise ValueError(
+            f"invalid transport {value!r}; expected one of {', '.join(VALID_TRANSPORTS)}"
+        )
+    return name
+
+
+def _parse_host_port(value: Optional[str]) -> Tuple[str, int]:
+    """Parse ``host:port`` / ``:port`` / ``port`` from ``--http`` or env."""
+    text = (value or "").strip()
+    if not text:
+        return DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT
+    if text.isdigit():
+        return DEFAULT_HTTP_HOST, int(text)
+    host, sep, port_text = text.rpartition(":")
+    if not sep or not port_text.isdigit():
+        return DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT
+    return (host or DEFAULT_HTTP_HOST), int(port_text)
+
+
+def resolve_transport(
+    cli_transport: Optional[str] = None,
+    http_alias: Optional[str] = None,
+    port_override: Optional[int] = None,
+    mcp_json: Optional[Dict[str, Any]] = None,
+) -> TransportConfig:
+    """Resolve transport with precedence CLI > env > mcp.json > default.
+
+    ``--http`` is a deprecated alias: when present it selects HTTP (with an
+    optional ``host:port`` value). An explicit ``--transport`` always wins.
+    """
+    source = "default"
+    raw_transport: Optional[str] = None
+    if cli_transport:
+        raw_transport = cli_transport
+        source = "cli"
+    elif os.environ.get(ENV_TRANSPORT, "").strip():
+        raw_transport = os.environ[ENV_TRANSPORT].strip()
+        source = f"env:{ENV_TRANSPORT}"
+    elif isinstance(mcp_json, dict) and str(mcp_json.get("transport", "")).strip():
+        raw_transport = str(mcp_json.get("transport"))
+        source = "mcp.json"
+    elif http_alias is not None:
+        raw_transport = "http"
+        source = "deprecated:--http"
+
+    transport = parse_transport(raw_transport)
+    deprecated_http = source == "deprecated:--http"
+
+    # Host/port resolution for HTTP-family transports.
+    host = _env(ENV_HTTP_HOST) or DEFAULT_HTTP_HOST
+    port_text = _env(ENV_HTTP_PORT) or ""
+    port = int(port_text) if port_text.isdigit() else DEFAULT_HTTP_PORT
+    if isinstance(mcp_json, dict):
+        host = str(mcp_json.get("host", host))
+        json_port = mcp_json.get("port")
+        if isinstance(json_port, int):
+            port = json_port
+    if http_alias is not None:
+        alias_host, alias_port = _parse_host_port(http_alias)
+        host, port = alias_host, alias_port
+        source = "deprecated:--http"
+        deprecated_http = True
+    if port_override is not None:
+        port = int(port_override)
+    return TransportConfig(
+        transport=transport,
+        host=host,
+        port=port,
+        source=source,
+        deprecated_http=deprecated_http,
+    )
+
+
+def resolve_toolsets(
+    cli_toolsets: Union[str, Sequence[str], Set[str], None] = None,
+    mcp_json: Optional[Dict[str, Any]] = None,
+) -> Dict[str, bool]:
+    """Resolve the toolset switch map (CLI > env > mcp.json > manifest default).
+
+    The returned ``{group: bool}`` map can be passed straight to
+    :func:`server.tools.register_all`.
+    """
+    from .toolsets import ToolsetRegistry  # local import avoids import cycles
+
+    cli_value: Union[str, Sequence[str], Set[str], None] = cli_toolsets
+    env_value = _env(ENV_TOOLSETS)
+    registry = ToolsetRegistry.resolve(
+        cli=cli_value,
+        env=env_value,
+        mcp_json=mcp_json,
+    )
+    return registry.as_dict()
+
+
 __all__ = [
     "BridgeConfig",
     "DEFAULT_HOST",
     "DEFAULT_PORT",
+    "DEFAULT_HTTP_HOST",
+    "DEFAULT_HTTP_PORT",
+    "ENV_TOOLSETS",
+    "TRANSPORT_CHOICES",
+    "TransportConfig",
     "config_from_handshake",
     "find_handshake",
     "invalidate_cache",
     "is_reachable",
+    "parse_transport",
     "probe_port",
     "resolve_config",
+    "resolve_toolsets",
+    "resolve_transport",
     "scan_ports",
 ]
+
+TRANSPORT_CHOICES = list(VALID_TRANSPORTS)

@@ -24,6 +24,8 @@ from typing import Any, Dict, List
 import pytest
 import websockets
 
+from server import __version__
+
 from tests.conftest import FIXTURE_PROJECT, GODOT_BIN, PROJECT_DIR, read_handshake, tcp_reachable
 
 pytestmark = pytest.mark.integration
@@ -91,7 +93,7 @@ async def test_capabilities_cover_the_documented_groups(editor: Any) -> None:
     payload = await editor.ok("godot_get_capabilities")
 
     assert payload["protocol"] == "2.0"
-    assert payload["plugin_version"] == "2.0.0"
+    assert payload["plugin_version"] == __version__
     methods = set(payload["methods"])
     for expected in ("ping", "auth", "scene.get_tree", "node.add", "prop.set", "editor.undo", "execute.gdscript"):
         assert expected in methods, f"{expected} missing from the capability list"
@@ -990,3 +992,34 @@ async def test_editor_moves_to_the_next_port_when_8765_is_busy(fixture_project: 
                 if handshake and tcp_reachable("127.0.0.1", int(handshake["port"])):
                     break
                 await asyncio.sleep(0.5)
+
+
+# --------------------------------------------------------------------------- #
+# 2.1.0 node_patch batch under one undo action (R6/D16) — additive
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_node_patch_batch_is_one_undo_action(editor: Any) -> None:
+    """Several patches apply in one RPC and a single undo reverts them all."""
+    from tests.conftest import unique_name
+
+    name_a = unique_name("PatchA")
+    name_b = unique_name("PatchB")
+    before = await root_children(editor)
+
+    patched = await editor.ok("node_patch", {
+        "patches": [
+            {"op": "add_node", "parent_path": "", "type": "Node2D", "name": name_a},
+            {"op": "add_node", "parent_path": "", "type": "Node2D", "name": name_b},
+        ],
+        "action_name": "QA: node_patch batch",
+    })
+    assert patched["applied"] == 2
+    after = await root_children(editor)
+    assert name_a in after and name_b in after
+
+    # One undo reverts the entire batch, not just the last patch.
+    undo = await editor.ok("godot_undo", {"steps": 1})
+    assert undo["done"] == 1
+    assert await root_children(editor) == before, "one undo must revert the whole patch batch"

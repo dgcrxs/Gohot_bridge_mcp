@@ -389,6 +389,19 @@ def set_default_config(config: Optional[BridgeConfig]) -> None:
     _default_config = config
 
 
+async def rpc_call(
+    method: str,
+    params: Optional[Dict[str, Any]] = None,
+    timeout: Optional[float] = None,
+) -> Any:
+    """Reusable RPC entry point for connectors (e.g. GodotAdapter).
+
+    Thin alias over :func:`rpc`; no protocol or auth behaviour changes. Adapters
+    use this single stable call site instead of reimplementing transport logic.
+    """
+    return await rpc(method, params, timeout)
+
+
 async def get_bridge(config: Optional[BridgeConfig] = None) -> GodotBridge:
     """Return the process-wide bridge, creating or replacing it as needed."""
     global _bridge
@@ -428,6 +441,7 @@ __all__ = [
     "is_idempotent",
     "reset_bridge",
     "rpc",
+    "rpc_call",
     "set_default_config",
     "timeout_for",
 ]

@@ -44,6 +44,9 @@ class FakeGodot:
         self.require_auth = require_auth
         self.protocol = protocol
         self.plugin_version = plugin_version
+        # Version branch stub: 4.8 takes the EditorDock path (>= 0x040600),
+        # older builds fall back to the bottom panel. Tests can override it.
+        self.version_hex: int = 0x040800
 
         # Behaviour knobs -----------------------------------------------------
         self.drop_connections: Dict[str, int] = {}
@@ -59,6 +62,12 @@ class FakeGodot:
         self.auth_failures = 0
         self.ping_count = 0
         self.server_close_codes: List[Optional[int]] = []
+        # Undo discipline: one entry per committed editor action. node_patch
+        # commits exactly one action for a whole batch (D16).
+        self.undo_actions: List[str] = []
+        # refresh_and_import receipt knobs (pipeline cross-app stage).
+        self.refresh_calls: List[Dict[str, Any]] = []
+        self.refresh_imported: bool = True
 
         self.port = 0
         self._server: Any = None
@@ -277,6 +286,30 @@ class FakeGodot:
             return {"old": {"value": None}, "new": params.get("value")}
         if method == "echo":
             return {"params": params, "method": method}
+        if method == "node_patch":
+            # One undo action per node_patch batch, never one per patch.
+            action = str(params.get("action_name", "MCP: node_patch"))
+            self.undo_actions.append(action)
+            patches = params.get("patches") or []
+            return {"applied": len(patches), "count": len(patches), "results": [], "undo_action": action}
+        if method == "refresh_and_import":
+            self.refresh_calls.append(dict(params))
+            path = str(params.get("path", ""))
+            return {
+                "scanned": bool(params.get("scan", False)),
+                "imported": self.refresh_imported,
+                "resource_path": f"res://{path.split('/')[-1]}" if path else "",
+                "path": path,
+            }
+        if method == "get_dock_info":
+            # Version-branch stub used by dock gating tests.
+            uses_dock = int(self.version_hex) >= 0x040600
+            return {
+                "godot_version": "4.8.0" if uses_dock else "4.5.1",
+                "version_hex": int(self.version_hex),
+                "uses_editor_dock": uses_dock,
+                "fallback": "bottom_panel" if not uses_dock else "editor_dock",
+            }
         return {"method": method, "params": params}
 
 

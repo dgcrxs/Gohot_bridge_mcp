@@ -1,5 +1,75 @@
 # Changelog
 
+## 2.1.0 — 2026-12-12
+
+Godot 4.8 升级 + Blender 桥 + 可插拔 connector 基座。协议握手仍为 `2.0`
+（与产品版本解耦），74 个既有 `godot_*` 工具、17 个错误码与 129 个原有 pytest 全部保留。
+
+### 新增
+
+- **EditorDock 跨版本适配**（`ui/editor_dock_adapter.gd`）：Godot 4.6+ 使用
+  `EditorDock`（`default_slot=8` / `available_layouts=5`，`ClassDB.instantiate` +
+  `call("add_dock"/"remove_dock")`），4.3–4.5 自动回退 bottom panel；
+  dock 开关 / 图标 / 槽位 / 布局可由 `mcp_bridge/dock_*` 项目设置配置。
+- **toolset 门控**：`core` / `edit` / `runtime` / `blender` 四组；Godot 三组默认开，
+  `blender` 组默认关，`blender_run_python` 双重 opt-in。开关优先级
+  CLI `--toolset` > `GODOT_MCP_TOOLSETS` > mcp.json > manifest 默认。
+- **统一信封 `{ok, data, error}`**：成功新增 `data` 且保留原顶层字段；错误 `data=null`；
+  失败载荷新增 `error.category`（`environment`/`version`/`operation`/`parse`），
+  Python `errors.py` 与 Godot `core/errors.gd` 同步，17 个 code 值不变。
+- **传输 ABI**：`--transport {stdio,http,sse}`（默认 stdio），`--http` 降级为 deprecated
+  别名，`--toolset`、`--schema`；公开退出码 127(environment)/124(environment)/
+  3(version)/4(operation)/5(parse)；stdout 仅单行 JSON，诊断走 stderr。
+- **Connector 基座**：manifest 动态发现（`server/connectors/manifests/*.json`）、
+  `ConnectorAdapter` 抽象基类、`ConnectorRegistry` 动态注册/probe；新增 connector
+  只需填 manifest。附 Git/LFS 文档级模板（仅只读三件套，无写操作）。
+- **`node_patch` 聚合工具**：一次 RPC 编排多 patch，Godot 侧单个 `create_action/commit_action`
+  包住多次原子写，一次撤销全量还原，复用既有 undo 机制。
+- **blender / pipeline 预留分支**：`pipeline_import_asset` 资产闭环（export→refresh→import）
+  与失败阶段标注；中立能力别名 `get_capabilities`（保留 `godot_get_capabilities`）。
+
+### 变更
+
+- 产品版本升 `2.1.0`；`PROTOCOL_VERSION="2.0"` / `SCHEMA_VERSION=1` 保持不变。
+- autoload `McpRuntime` 使用导出安全矩阵：`Engine.is_editor_hint()` 仅挡编辑器进程，
+  `OS.has_feature("editor")` + `GODOT_MCP_RUNTIME=1` 判导出构建（导出默认拒绝，env 放行）。
+- 新增依赖 `pydantic>=2.0,<3`；缺失时优雅降级（`--schema` 用内置字典兜底）。
+
+### 移除
+
+- 删除 v1 遗留、不加载且含旧 `add_control_to_bottom_panel` 的
+  `addons/godot_mcp/GodotBridgeWebSocket.gd` 及其 `.uid`（确认无外部代码引用）。
+
+### Blender 桥接（阶段 2）
+
+- **addon 骨架**（`addons/blender_mcp/`）：启用插件才监听回环 TCP；首帧 token 握手；
+  socket 线程只收发/入队，`bpy` 调用全部由 `bpy.app.timers` 主线程泵执行；
+  兼容 Blender 3.x/4.x/5.x（`compat.py` 版本门控，放弃 2.79）。
+- **ops 五件套**：`get_scene`/`create_object`（读不 push、写单次 `undo_push`）、
+  GLB 优先 + glTF 目录可选导出（显式写入 axis/scale/texture mode）、GPUOffScreen
+  视口截图（headless 不可用）、单/批量材质赋值（单 work unit 单 undo action）、
+  双重 opt-in 的 `run_python`（stderr 审计 + 输出截断）。
+- **`BlenderAdapter` + `blender_*` 工具**：TCP+token+JSON-RPC 线协议壳，错误按
+  environment/version/operation/parse 四类映射；Python 侧零 `import bpy`；
+  `probe()` 走只读 `get_scene`，addon 未启用显示 unavailable + environment。
+
+### 测试与文档
+
+- 新增契约与增量测试：`test_ci_breaking_guard`（10 项 breaking API + 禁止 dock API 0 命中）、
+  `test_toolsets`、`test_envelope_category`、`test_transport`、`test_node_patch`、
+  `test_connector_manifest`、`test_blender_bridge`、`test_pipeline`；新增 `fake_blender`
+  夹具；原 129 用例语义保留。
+- 文档：`PROTOCOL.md` 只追加附录（toolset/category/exit-code/Blender 线协议/capabilities），
+  2.0 主体未改；新增 `docs/connectors.md`；`architecture`/`clients`/`tools`/`recipes`
+  与两份 README 同步 2.1.0 与 Blender 段落。
+
+### Godot 4.8 breaking API 核查
+
+- 10 项 4.8 breaking API（codeLens/colorPresentation/foldingRange/Dictionary[
+  /astc_format/compress_from_channels/orientation_changed/`GDScriptTextDocument`/
+  `_has_main_screen`/`get_editor_main_screen`）静态扫描 0 命中；无 `EditorDock.DOCK_SLOT_*`
+  硬编码、无 `add_control_to_dock`。由 `tests/test_ci_breaking_guard.py` 固化。
+
 ## Unreleased
 
 ### 新增

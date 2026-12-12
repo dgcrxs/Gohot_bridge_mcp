@@ -334,3 +334,131 @@ graphs: object references are encoded as `{"__gd":"Object","class":...,"path":..
 - MCP tools: `godot_<group>_<action>`; legacy 7 tools keep their v1 names.
 - All JSON keys snake_case.
 - Version: plugin `2.0.0`, protocol `2.0`.
+
+---
+
+# Appendix A–E — 2.1.0 additions (protocol 2.0 body unchanged)
+
+> These appendices document the 2.1.0 product-layer additions. They do **not**
+> change the v2.0 handshake, the 17 error codes above, or the wire framing.
+> All new capabilities are negotiated via `get_capabilities`; old clients keep
+> working unchanged.
+
+## A. Toolsets (gating)
+
+Four independent toolset groups gate which tools are registered. A disabled
+tool is neither advertised nor callable.
+
+| Group | Default | Risk | Contents |
+|---|---|---|---|
+| `core` | on | read | read-only inspection, diagnostics, docs |
+| `edit` | on | write | scene/node/property/script/resource mutations + `node_patch` |
+| `runtime` | on | write | game-process bridge (run/logs/screenshot/input/eval) |
+| `blender` | **off** | write | Blender DCC bridge + cross-app pipeline |
+
+Resolution precedence (highest first):
+`--toolset` CLI > `GODOT_MCP_TOOLSETS` env > mcp.json `toolsets` > manifest default.
+
+`blender_run_python` has a **double opt-in**: the `blender` group must be on AND
+`GODOT_MCP_BLENDER_PYTHON=1` must be set (plus the addon preference). It is off
+by default because it executes arbitrary Python inside Blender.
+
+## B. error.category
+
+Every failure envelope carries `error.category`, one of four fixed values:
+
+| Category | Meaning | Example codes |
+|---|---|---|
+| `environment` | missing/broken external process or auth | 1006, 1008, 1010, 1011, 1012, 1020 |
+| `version` | incompatible/unsupported version | 1014 |
+| `operation` | target rejected a valid request | 1001–1004, 1009, 1013 |
+| `parse` | malformed input/frame/path/type | -32700…-32603, 1004, 1005, 1007 |
+
+Codes are unchanged; the category is derived from the code by a fixed table
+(`server/errors.py:CODE_CATEGORY`, mirrored in Godot `core/errors.gd`). Unknown
+codes default to `operation`. It is safe for clients to branch on category
+without knowing every code.
+
+## C. Exit codes (stable public ABI)
+
+| Code | Category | Meaning |
+|---|---|---|
+| `0` | — | success (includes `--version` / `--schema` early exit) |
+| `127` | environment | required CLI/tool/binary not found |
+| `124` | environment | operation timed out |
+| `3` | version | incompatible version |
+| `4` | operation | target operation failed |
+| `5` | parse | invalid CLI argument / malformed request |
+
+stdout carries only one line of JSON (or MCP frames); all diagnostics go to
+stderr.
+
+## D. Blender addon wire protocol (loopback TCP)
+
+Transport: `127.0.0.1`, newline-framed JSON (`\n` terminated). First frame on
+every connection is an auth handshake; subsequent frames are JSON-RPC 2.0 style
+method calls. Connections are per-call (adapter opens a fresh one each RPC).
+
+Handshake request:
+
+```json
+{"jsonrpc":"2.0","id":"auth","method":"auth","params":{"token":"<token>"}}
+```
+
+Handshake success:
+
+```json
+{"jsonrpc":"2.0","id":"auth","result":{"ok":true,"data":{}},"error":null}
+```
+
+Method request:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"get_scene","params":{},"timeout":30}
+```
+
+Success / failure responses:
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"ok":true,"data":{...}},"error":null}
+{"jsonrpc":"2.0","id":1,"result":null,"error":{"code":12,"message":"token mismatch","category":"environment"}}
+```
+
+Addon error codes map onto the MCP four categories:
+
+| Addon code | Meaning | category |
+|---|---|---|
+| 12 | token mismatch | environment |
+| 13 | unsupported Blender version | version |
+| 14 | bpy operation failed | operation |
+| 15 | timeout | environment |
+| -32700 / -32600 / -32601 / -32602 | frame / params error | parse |
+
+Threading: the socket thread only reads/writes frames and enqueues work; all
+`bpy` calls run on the main thread via `bpy.app.timers`. Read ops never push
+undo; write ops push exactly one `bpy.ops.ed.undo_push()` per work unit.
+
+## E. capabilities structure (dual-end)
+
+`get_capabilities` / the neutral alias `get_capabilities` report both ends:
+
+```json
+{
+  "protocol_version": "2.0",
+  "product_version": "2.1.0",
+  "toolsets": [{"name": "core", "enabled": true, "risk": "read", "tools": [...]}],
+  "connectors": [
+    {"name": "blender", "category": "dcc", "available": false,
+     "reason": "environment", "version": "1.0.0"}
+  ],
+  "groups": ["system", "scene", "..."],
+  "tools": ["ping", "..."],
+  "methods": ["ping", "..."],
+  "plugin_version": "2.1.0",
+  "godot_version": "4.8.0"
+}
+```
+
+Legacy fields (`protocol`, `plugin_version`, `methods`, `groups`) are preserved.
+An addon that is not enabled is reported as `available:false` with
+`reason:"environment"` so agents do not retry uselessly.

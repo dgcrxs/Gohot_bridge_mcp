@@ -107,3 +107,59 @@ sequenceDiagram
 - 文件路径仅允许 `res://`、`user://`，且简化后必须仍在项目内；越界 `1005`。
 - 不执行来自网络的任意系统命令；`execute.gdscript` 在临时节点内运行且随场景销毁。
 - 手柄/输入模拟只作用于游戏进程，不影响编辑器。
+
+---
+
+## 2.1.0 — Connector 基座与双端拓扑
+
+### 分层
+
+```
+MCP Client
+  └─ Python Server (server/)
+       ├─ registry.tool()        ← 统一注解 + 错误塑形 + {ok,data,error}
+       ├─ toolsets.*             ← 四组门控（core/edit/runtime/blender）
+       ├─ connectors/registry    ← 扫描 manifests/*.json 动态发现
+       │    ├─ GodotAdapter      → bridge.rpc_call → Godot EditorPlugin (WS 8765)
+       │    └─ BlenderAdapter    → 回环 TCP 9876 → Blender addon (主线程 timer 泵)
+       └─ connectors/pipeline    → export → godot_refresh → import
+```
+
+### Adapter 纪律（V5）
+
+- `ConnectorAdapter` 抽象基类声明 `connect/disconnect/rpc/probe/capabilities/wrap_error/describe`；
+  每个 connector 由 `manifest.adapter` 点分路径动态导入，**新增 connector 只填 manifest**，
+  不动 server 主注册代码（`git-lfs.template.json` 即验证样例）。
+- Adapter 是纯协议壳：`rpc()` 不 mutate 目标应用、不自定义返回外壳；错误映射四类
+  `environment/version/operation/parse`；`probe()` 只用只读方法。
+- Python 侧 adapter **从不 import bpy**；所有 Blender 写操作在 addon 主线程执行。
+
+### 双端拓扑
+
+```
+Godot 端:  MCP Client → WS → EditorPlugin → core ops → EditorUndoRedoManager
+Blender 端: MCP Client → TCP → addon socket thread → queue → bpy.app.timers → bpy ops
+跨端:      pipeline_import_asset 串起 Blender GLB 导出 → Godot refresh_and_import
+```
+
+两栈 undo **独立**，不承诺跨应用原子回滚；失败以 `data.steps[]` + `data.failed_stage`
++ 顶层 `error` 表达，P1 补偿钩子仅留接口位。
+
+### 信封与门控
+
+- 所有工具返回 `{ok, data, error}`；成功保留原顶层字段，`data` 为其别名；
+  失败 `data=null` 且 `error.category` ∈ 四类。
+- `tool()` 装饰器在注册时查询 `is_enabled(name)`，关闭的组其工具根本不注册、不可调用。
+
+## 文件职责（2.1.0 新增）
+
+| 文件 | 职责 |
+|---|---|
+| `server/toolsets.py` | 四组门控、优先级解析、双重 opt-in |
+| `server/schemas.py` | pydantic 类型化 model + `--schema`（缺依赖时降级） |
+| `server/connectors/{base,manifest,registry}.py` | connector 基座 / manifest 校验 / 动态发现注册 |
+| `server/connectors/{godot,blender}.py` | 两端 adapter（协议壳） |
+| `server/connectors/pipeline.py` | 跨端分步编排 + 失败阶段 + 补偿钩子 |
+| `server/tools/{node_patch,blender,pipeline}.py` | 聚合补丁 / Blender 工具 / pipeline 工具 |
+| `addons/godot_mcp/ui/editor_dock_adapter.gd` | EditorDock(4.6+) / bottom panel 双分支 |
+| `addons/blender_mcp/*` | Blender addon：协议、socket、timer 泵、ops |

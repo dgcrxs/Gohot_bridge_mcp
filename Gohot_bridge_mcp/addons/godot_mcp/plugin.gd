@@ -18,8 +18,9 @@ extends EditorPlugin
 const McpHandshake = preload("res://addons/godot_mcp/core/handshake.gd")
 const McpWsServer = preload("res://addons/godot_mcp/core/ws_server.gd")
 const McpRouter = preload("res://addons/godot_mcp/core/rpc_router.gd")
+const McpDockAdapter = preload("res://addons/godot_mcp/ui/editor_dock_adapter.gd")
 
-const PLUGIN_VERSION := "2.0.0"
+const PLUGIN_VERSION := "2.1.0"
 
 ## Provided by the other engineers; loaded defensively so a missing module can
 ## never prevent the transport layer from starting.
@@ -39,6 +40,11 @@ const AUTOLOAD_KEY := "autoload/McpRuntime"
 
 const SETTING_AUTO_START := "mcp_bridge/auto_start"
 const SETTING_PORT := "mcp_bridge/port"
+## Dock settings consumed by editor_dock_adapter.gd (T07).
+const SETTING_DOCK_ENABLED := "mcp_bridge/dock_enabled"
+const SETTING_DOCK_ICON := "mcp_bridge/dock_icon"
+const SETTING_DOCK_SLOT := "mcp_bridge/dock_slot"
+const SETTING_DOCK_LAYOUTS := "mcp_bridge/dock_layouts"
 const DEFAULT_PORT := 8765
 const PORT_SCAN_TRIES := 20
 const DOCK_SLOT_NAME := "MCP"
@@ -58,6 +64,7 @@ var errors := 0
 var last_error := ""
 
 var _dock: Control = null
+var _dock_adapter: RefCounted = null
 var _added_autoload := false
 
 
@@ -177,6 +184,11 @@ func stop_server() -> void:
 func _load_settings() -> void:
 	McpHandshake.register_setting(SETTING_AUTO_START, true, {"type": TYPE_BOOL})
 	McpHandshake.register_setting(SETTING_PORT, DEFAULT_PORT, {"type": TYPE_INT, "hint": PROPERTY_HINT_RANGE, "hint_string": "1024,65535"})
+	# Dock configuration (T07): enabled / icon path / slot / layouts.
+	McpHandshake.register_setting(SETTING_DOCK_ENABLED, true, {"type": TYPE_BOOL})
+	McpHandshake.register_setting(SETTING_DOCK_ICON, "", {"type": TYPE_STRING})
+	McpHandshake.register_setting(SETTING_DOCK_SLOT, 8, {"type": TYPE_INT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,15"})
+	McpHandshake.register_setting(SETTING_DOCK_LAYOUTS, 5, {"type": TYPE_INT})
 	auto_start = bool(ProjectSettings.get_setting(SETTING_AUTO_START, true))
 	port = int(ProjectSettings.get_setting(SETTING_PORT, DEFAULT_PORT))
 	if port < 1024 or port > 65535:
@@ -280,7 +292,7 @@ func _unregister_autoload() -> void:
 	print("[MCP] autoload removed: " + AUTOLOAD_KEY)
 
 
-## Instantiates the dock panel provided by the UI engineer.
+## Instantiates the dock panel and hosts it through the version-guarded adapter.
 func _build_ui() -> void:
 	if router == null:
 		push_error("[MCP] cannot build UI without a router")
@@ -293,15 +305,14 @@ func _build_ui() -> void:
 		push_error("[MCP] dock panel script must extend Control")
 		return
 	_dock = panel as Control
-	add_control_to_bottom_panel(_dock, DOCK_SLOT_NAME)
+	_dock_adapter = McpDockAdapter.new(self)
+	_dock_adapter.call("build", _dock)
 
 
 func _remove_ui() -> void:
-	if _dock == null:
-		return
-	if is_instance_valid(_dock):
-		remove_control_from_bottom_panel(_dock)
-		_dock.queue_free()
+	if _dock_adapter != null:
+		_dock_adapter.call("remove")
+		_dock_adapter = null
 	_dock = null
 
 

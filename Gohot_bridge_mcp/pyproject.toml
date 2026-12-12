@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "godot-bridge-mcp"
-version = "2.0.0"
+version = "2.1.0"
 description = "MCP server bridging AI clients to the Godot 4 editor over WebSocket (protocol 2.0)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Godot Bridge MCP" }]
-keywords = ["godot", "mcp", "editor", "websocket", "ai"]
+keywords = ["godot", "mcp", "editor", "websocket", "ai", "blender", "connector"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -22,6 +22,7 @@ classifiers = [
 dependencies = [
     "mcp>=1.30.0",
     "websockets>=12.0",
+    "pydantic>=2.0,<3",
 ]
 
 [project.optional-dependencies]

@@ -21,7 +21,8 @@ const McpHandshake = preload("res://addons/godot_mcp/core/handshake.gd")
 const McpEditorState = preload("res://addons/godot_mcp/core/editor_state.gd")
 
 const PROTOCOL_VERSION := "2.0"
-const PLUGIN_VERSION := "2.0.0"
+# Product version is decoupled from the handshake protocol version (2.0).
+const PLUGIN_VERSION := "2.1.0"
 
 const SETTING_AUTO_START := "mcp_bridge/auto_start"
 const SETTING_PORT := "mcp_bridge/port"
@@ -76,6 +77,13 @@ const SYSTEM_METHODS := [
 	"log.clear",
 ]
 
+## Direct (non group.action) methods routed to a module's handle().
+## node_patch -> editor_ops (single undo action), refresh_and_import -> resource_ops.
+const DIRECT_METHOD_MODULE := {
+	"node_patch": "editor",
+	"refresh_and_import": "resource",
+}
+
 const GROUPS := [
 	"system",
 	"scene",
@@ -114,6 +122,8 @@ const METHODS := [
 	"runtime.status", "runtime.run", "runtime.stop", "runtime.logs", "runtime.screenshot", "runtime.input", "runtime.eval", "runtime.get_tree", "runtime.get_node",
 	# docs (§3.10) + execute (§3.12)
 	"docs.class", "docs.search", "execute.gdscript",
+	# aggregated patch + pipeline asset bridge (T09)
+	"node_patch", "refresh_and_import",
 	# legacy (§3.11)
 	"get_scene_tree", "add_node", "get_node_properties", "set_node_property", "execute_script", "get_selected_nodes", "list_node_types",
 ]
@@ -151,6 +161,11 @@ func _route(method: String, params: Dictionary, client_id: String) -> Dictionary
 		return _fail(McpErrors.ERR_INVALID_REQUEST, "missing method", "Send {\"method\":\"ping\"}.")
 	if SYSTEM_METHODS.has(method):
 		return _handle_system(method, params, client_id)
+	if DIRECT_METHOD_MODULE.has(method):
+		var direct_module := _module(String(DIRECT_METHOD_MODULE[method]))
+		if direct_module == null:
+			return _fail(McpErrors.ERR_UNSUPPORTED, "method '%s' is unavailable" % method, "The owning module could not be loaded.", {"method": method})
+		return _as_response(direct_module.call("handle", method, params))
 	if method.find(".") <= 0:
 		return _route_legacy(method, params, client_id)
 	return _route_module(method, params)

@@ -22,8 +22,15 @@ The package is split so that the logic stays testable without a display:
 from __future__ import annotations
 
 APP_NAME = "Godot Bridge MCP"
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 PROTOCOL_VERSION = "2.0"
+
+#: Optional Blender addon shipped alongside the Godot plugin (2.1.0+). The
+#: installer copies it on request and prints token/enable guidance; it never
+#: enables the Blender bridge by default (blender toolset is opt-in).
+BLENDER_ADDON_RELPATH = "addons/blender_mcp"
+BLENDER_ADDON_DIR_NAME = "blender_mcp"
+BLENDER_TOKEN_ENV = "GODOT_MCP_BLENDER_TOKEN"
 
 #: Repository directory that holds the addon and the python server package.
 REPO_DIR_NAME = "Gohot_bridge_mcp"
@@ -53,6 +60,9 @@ __all__ = [
     "APP_NAME",
     "VERSION",
     "PROTOCOL_VERSION",
+    "BLENDER_ADDON_RELPATH",
+    "BLENDER_ADDON_DIR_NAME",
+    "BLENDER_TOKEN_ENV",
     "REPO_DIR_NAME",
     "ADDON_RELPATH",
     "ADDON_DIR_NAME",

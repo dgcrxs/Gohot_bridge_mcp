@@ -1,0 +1,23 @@
+{
+  "_comment": "DOCUMENTATION TEMPLATE ONLY (Phase 2 roadmap). Declares a vcs connector with a read-only three-piece set. No adapter is implemented and no write operation is enabled. Copy this file, fill the adapter path, and the connector registry discovers it with ZERO changes to server registration code (PLAN §10.3 / VQ3-B).",
+  "name": "git_lfs",
+  "version": "0.1.0",
+  "display_name": "Git / LFS (roadmap template)",
+  "toolset": "vcs",
+  "category": "vcs",
+  "access": "cli",
+  "adapter": "server.connectors.git_lfs.GitLfsAdapter",
+  "risk": "read",
+  "maturity": "experimental",
+  "capabilities": [
+    {"name": "vcs_status", "annotations": {"read_only": true, "destructive": false, "idempotent": true}, "description": "Read working tree status."},
+    {"name": "vcs_log", "annotations": {"read_only": true, "destructive": false, "idempotent": true}, "description": "Read commit history."},
+    {"name": "lfs_ls_files", "annotations": {"read_only": true, "destructive": false, "idempotent": true}, "description": "List LFS-tracked files."}
+  ],
+  "_disabled_write_capabilities_comment": "Write operations (commit/push/lfs_migrate) are intentionally NOT declared. Add them only in a Phase 2 connector with explicit default_enabled=false and human confirmation.",
+  "credentials": {"provider": "env", "env_key": "GODOT_MCP_VCS_TOKEN"},
+  "timeout": 60,
+  "retry": {"max_attempts": 1, "backoff": 0},
+  "default_enabled": false,
+  "probe": {"method": "vcs_status", "interval": 120}
+}
