@@ -24,6 +24,8 @@ from typing import Any, Dict, List
 import pytest
 import websockets
 
+from server import __version__
+
 from tests.conftest import FIXTURE_PROJECT, GODOT_BIN, PROJECT_DIR, read_handshake, tcp_reachable
 
 pytestmark = pytest.mark.integration
@@ -91,7 +93,7 @@ async def test_capabilities_cover_the_documented_groups(editor: Any) -> None:
     payload = await editor.ok("godot_get_capabilities")
 
     assert payload["protocol"] == "2.0"
-    assert payload["plugin_version"] == "2.0.0"
+    assert payload["plugin_version"] == __version__
     methods = set(payload["methods"])
     for expected in ("ping", "auth", "scene.get_tree", "node.add", "prop.set", "editor.undo", "execute.gdscript"):
         assert expected in methods, f"{expected} missing from the capability list"

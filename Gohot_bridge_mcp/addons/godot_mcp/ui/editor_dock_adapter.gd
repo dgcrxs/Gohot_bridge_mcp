@@ -40,6 +40,8 @@ var _dock: Object = null
 var _uses_editor_dock := false
 ## True when add_dock succeeded (guards remove_dock).
 var _dock_added := false
+## True when add_control_to_bottom_panel succeeded (guards removal).
+var _bottom_panel_added := false
 
 
 func _init(plugin: EditorPlugin = null) -> void:
@@ -70,14 +72,17 @@ func build(panel: Control) -> bool:
 func remove() -> void:
 	if _uses_editor_dock and _dock != null:
 		_remove_editor_dock()
-	elif _panel != null and _plugin != null and is_instance_valid(_panel):
+	elif _bottom_panel_added and _panel != null and _plugin != null and is_instance_valid(_panel):
 		if _plugin.has_method("remove_control_from_bottom_panel"):
 			_plugin.call("remove_control_from_bottom_panel", _panel)
+	# EditorDock path: _remove_editor_dock() frees the dock (and its panel child),
+	# so is_instance_valid() keeps us from double-freeing here.
 	if _panel != null and is_instance_valid(_panel):
 		_panel.queue_free()
 	_panel = null
 	_dock = null
 	_dock_added = false
+	_bottom_panel_added = false
 	_uses_editor_dock = false
 
 
@@ -107,20 +112,33 @@ func _build_editor_dock() -> bool:
 	_set_if_valid(dock, "default_slot", _dock_slot())
 	_set_if_valid(dock, "available_layouts", _dock_layouts())
 
-	# Host the panel inside the dock (EditorDock is a Container).
-	if dock.has_method("add_child"):
-		dock.call("add_child", _panel)
-	# add_dock lives on the EditorPlugin; guard it for experimental risk.
+	# 注册 EditorDock。Godot 4.8 的 EditorPlugin.add_dock 只接受 dock 一个参数
+	# （ClassDB 探针 argc=1，arg type=Object）；槽位由上面的 default_slot 属性承载，
+	# 不再作为第二个参数传入。
+	# 关键顺序：先确认注册成功，再把 panel 挂进 dock。若先挂载而注册失败，
+	# panel 会残留父节点，回退 bottom panel 时触发 "already has a parent" ERROR。
+	var registered := false
 	if _plugin.has_method("add_dock"):
-		_plugin.call("add_dock", dock, _dock_slot())
-		_dock_added = true
-		return true
-	# Fallback: some builds expose add_dock on the dock itself.
-	if dock.has_method("add_dock"):
+		_plugin.call("add_dock", dock)
+		registered = true
+	elif dock.has_method("add_dock"):
+		# 少数构建把 add_dock 暴露在 dock 自身（旧 fallback 分支）。
 		dock.call("add_dock", _panel)
-		_dock_added = true
-		return true
-	return false
+		registered = true
+	if not registered:
+		# 无可用注册 API：复位状态并释放临时 dock，保持 panel 干净供回退。
+		_uses_editor_dock = false
+		_dock_added = false
+		_dock = null
+		if is_instance_valid(dock):
+			dock.free()
+		return false
+
+	_dock_added = true
+	# 注册成功后再挂载 panel；dock.add_dock(_panel) 分支已挂载则跳过，避免重复挂载。
+	if is_instance_valid(_panel) and _panel.get_parent() == null and dock.has_method("add_child"):
+		dock.call("add_child", _panel)
+	return true
 
 
 ## Remove a previously added EditorDock (guarded by add_dock success).
@@ -138,6 +156,7 @@ func _build_bottom_panel() -> bool:
 	_uses_editor_dock = false
 	if _plugin.has_method("add_control_to_bottom_panel"):
 		_plugin.call("add_control_to_bottom_panel", _panel, _dock_title())
+		_bottom_panel_added = true
 		return true
 	return false
 

@@ -437,7 +437,7 @@ def _spawn_game() -> Optional[subprocess.Popen]:
     """Launch a headless game process for the runtime tests."""
     if not GODOT_BIN.is_file() or not (PROJECT_DIR / "project.godot").is_file():
         return None
-    log = open("/tmp/gdproj/qa-game-pytest.log", "wb")
+    log = open(PROJECT_DIR / "qa-game-pytest.log", "wb")
     return subprocess.Popen(
         [str(GODOT_BIN), "--headless", "--path", str(PROJECT_DIR)],
         stdout=log,
